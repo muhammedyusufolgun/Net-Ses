@@ -15,9 +15,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - uses: android-actions/setup-android@v3
       - name: Build native MP3 encoder
         run: |
-          sdkmanager "ndk;27.2.12479018"
+          sdkmanager --install "ndk;27.2.12479018" "platforms;android-35"
           curl -fL --retry 3 https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz -o /tmp/lame.tar.gz
           tar -xzf /tmp/lame.tar.gz -C /tmp
           export TOOL="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin"
