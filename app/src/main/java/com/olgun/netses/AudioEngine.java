@@ -8,7 +8,7 @@ public final class AudioEngine {
  public static final int RATE=48000;
  public static final float[] CUTS={100,300,1000,3000,7000};
  private volatile float[] gains={1,1,1,1,1,1};
- public volatile boolean noiseReduction=false, clarity=false, leveling=false;
+ public volatile boolean noiseReduction=false, clarity=false, leveling=false, studio=false, hum=false, deesser=false;
  private volatile boolean running=false, monitor=false;
  private Thread worker;
  private final Listener listener;
@@ -28,25 +28,25 @@ public final class AudioEngine {
  output=new AudioTrack.Builder().setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).setAudioFormat(new AudioFormat.Builder().setSampleRate(RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()).setBufferSizeInBytes(Math.max(outSize,8192)).setTransferMode(AudioTrack.MODE_STREAM).build();
  output.setVolume(0.85f);
  if(input.getState()!=AudioRecord.STATE_INITIALIZED||output.getState()!=AudioTrack.STATE_INITIALIZED)throw new IllegalStateException("Audio initialization failed");
- short[] raw=new short[1024]; double envelope=0.02; double[] noise=new double[1024]; boolean first=true; boolean playing=false;
+ short[] raw=new short[512]; double[] history=new double[512], overlap=new double[512]; double hp=0,prev=0; double envelope=0.02; double[] noise=new double[1024]; boolean first=true; boolean playing=false;
  input.startRecording();if(input.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IllegalStateException("Mikrofon başlatılamadı");
  while(running){
- int n=input.read(raw,0,raw.length);
+ int n=input.read(raw,0,raw.length,AudioRecord.READ_BLOCKING);
  if(n<=0){if(n<0)throw new IllegalStateException("Audio read: "+n);continue;}
  short[] filtered=new short[n];float[][] bands=new float[6][n];float[] g=gains;
  int size=1024; double[] re=new double[size],im=new double[size];
- for(int i=0;i<n;i++)re[i]=raw[i]/32768.0;
- fft(re,im,false); for(int k=0;k<size;k++){double mag=Math.hypot(re[k],im[k]);noise[k]=first?mag*.25:Math.min(mag,noise[k]*1.002+.00001);if(noiseReduction){double factor=Math.max(.12,1-1.4*noise[k]/Math.max(.00001,mag));re[k]*=factor;im[k]*=factor;}if(clarity){double hz=Math.min(k,size-k)*RATE/(double)size;double factor=hz>=1200&&hz<=4200?1.5:1;re[k]*=factor;im[k]*=factor;}}first=false;
+ if(n!=512)continue; for(int i=0;i<512;i++){re[i]=history[i];history[i]=raw[i]/32768.0;re[i+512]=history[i];} for(int i=0;i<size;i++)re[i]*=Math.sin(Math.PI*(i+.5)/size);
+ fft(re,im,false); for(int k=0;k<size;k++){double mag=Math.hypot(re[k],im[k]);noise[k]=first?mag*.25:Math.min(mag,noise[k]*1.002+.00001);if(noiseReduction||studio){double factor=Math.max(.12,1-1.4*noise[k]/Math.max(.00001,mag));re[k]*=factor;im[k]*=factor;}if(clarity||studio){double hz=Math.min(k,size-k)*RATE/(double)size;double factor=hz>=1200&&hz<=4200?1.5:1;re[k]*=factor;im[k]*=factor;}}first=false; for(int k=0;k<size;k++){double hz=Math.min(k,size-k)*RATE/(double)size;double a=1;if(studio||hum){if(hz<75)a=.05;else if(hz<140)a=.65;}if(deesser&&hz>5500&&hz<9500)a*=.65;re[k]*=a;im[k]*=a;}
  double[] mixR=new double[size],mixI=new double[size];
  for(int band=0;band<6;band++){
  double[] br=new double[size],bi=new double[size];
  for(int k=0;k<size;k++){double hz=Math.min(k,size-k)*RATE/(double)size;int b=0;while(b<5&&hz>=CUTS[b])b++;if(b==band){br[k]=re[k];bi[k]=im[k];mixR[k]=re[k]*g[b];mixI[k]=im[k]*g[b];}}
  fft(br,bi,true);for(int i=0;i<n;i++)bands[band][i]=(float)br[i];
  }
- fft(mixR,mixI,true);
+ fft(mixR,mixI,true); for(int i=0;i<512;i++){double v=mixR[i]*Math.sin(Math.PI*(i+.5)/size)+overlap[i];overlap[i]=mixR[i+512]*Math.sin(Math.PI*(i+512.5)/size);mixR[i]=v;}
  double power=0;for(int i=0;i<n;i++)power+=mixR[i]*mixR[i];double rms=Math.sqrt(power/n);envelope=.85*envelope+.15*rms;
- double boost=leveling?Math.min(6,Math.max(.5,.15/Math.max(.015,envelope))):Math.min(3,Math.max(1,.08/Math.max(.015,envelope)));
- for(int i=0;i<n;i++)filtered[i]=(short)Math.round(Math.max(-1,Math.min(.999969,mixR[i]*boost))*32768);
+ double boost=(leveling||studio)?Math.min(6,Math.max(.5,.15/Math.max(.015,envelope))):Math.min(3,Math.max(1,.08/Math.max(.015,envelope)));
+ for(int i=0;i<n;i++)filtered[i]=(short)Math.round((studio?Math.tanh(mixR[i]*boost*1.2)*.95:Math.max(-1,Math.min(.999969,mixR[i]*boost)))*32768);
  if(monitor){if(!playing){output.play();playing=true;}int offset=0;while(offset<n&&running){int written=output.write(filtered,offset,n-offset);if(written<=0)throw new IllegalStateException("Ses çıkış hatası: "+written);offset+=written;}}else if(playing){output.pause();output.flush();playing=false;}
  if(listener!=null)listener.onAudio(filtered,bands);
  }
