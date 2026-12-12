@@ -26,11 +26,11 @@ jobs:
           export TOOL="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export CC="$TOOL/aarch64-linux-android29-clang" AR="$TOOL/llvm-ar" RANLIB="$TOOL/llvm-ranlib" CFLAGS="-O2 -fPIC"
           cd /tmp/lame-3.100
-          ./configure --host=aarch64-linux-android --disable-shared --enable-static --disable-frontend
+          ./configure --host=aarch64-linux-android --disable-shared --enable-static --disable-frontend --disable-decoder --disable-analyzer-hooks
           make -C libmp3lame -j2
           cd "$GITHUB_WORKSPACE"
           mkdir -p app/src/main/jniLibs/arm64-v8a
-          "$CC" -shared -fPIC -I/tmp/lame-3.100/include app/src/main/cpp/encoder.c /tmp/lame-3.100/libmp3lame/.libs/libmp3lame.a -lm -o app/src/main/jniLibs/arm64-v8a/libnetsesmp3.so
+          "$CC" -shared -fPIC -Wl,-z,max-page-size=16384 -I/tmp/lame-3.100/include app/src/main/cpp/encoder.c /tmp/lame-3.100/libmp3lame/.libs/libmp3lame.a -lm -o app/src/main/jniLibs/arm64-v8a/libnetsesmp3.so
       - run: gradle :app:assembleDebug --stacktrace
       - run: cp app/build/outputs/apk/debug/app-debug.apk Net-Ses.apk
       - uses: actions/upload-artifact@v4
