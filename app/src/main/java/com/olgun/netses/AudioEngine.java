@@ -15,7 +15,7 @@ public final class AudioEngine {
  public synchronized void setGain(int band,float gain){if(band<0||band>=6)return;float[] next=gains.clone();next[band]=Math.max(0,Math.min(2,gain));gains=next;}
  public void setMonitor(boolean enabled){monitor=enabled;}
  public synchronized void start(){if(worker!=null)return;running=true;worker=new Thread(this::loop,"NetSesDSP");worker.start();}
- public void stop(){running=false;}
+ public void stop(){monitor=false;running=false;}
  private void loop(){
  AudioRecord input=null; AudioTrack output=null;
  try{
@@ -24,10 +24,11 @@ public final class AudioEngine {
  int outSize=AudioTrack.getMinBufferSize(RATE,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT);
  if(inSize<=0||outSize<=0)throw new IllegalStateException("Audio format unavailable");
  input=new AudioRecord(MediaRecorder.AudioSource.MIC,RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(inSize,4096));
- output=new AudioTrack(AudioManager.STREAM_MUSIC,RATE,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(outSize,4096),AudioTrack.MODE_STREAM);
+ output=new AudioTrack.Builder().setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).setAudioFormat(new AudioFormat.Builder().setSampleRate(RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()).setBufferSizeInBytes(Math.max(outSize,8192)).setTransferMode(AudioTrack.MODE_STREAM).build();
+ output.setVolume(0.85f);
  if(input.getState()!=AudioRecord.STATE_INITIALIZED||output.getState()!=AudioTrack.STATE_INITIALIZED)throw new IllegalStateException("Audio initialization failed");
  short[] raw=new short[1024]; double envelope=0.02; boolean playing=false;
- input.startRecording();
+ input.startRecording();if(input.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IllegalStateException("Mikrofon başlatılamadı");
  while(running){
  int n=input.read(raw,0,raw.length);
  if(n<=0){if(n<0)throw new IllegalStateException("Audio read: "+n);continue;}
@@ -45,7 +46,7 @@ public final class AudioEngine {
  double power=0;for(int i=0;i<n;i++)power+=mixR[i]*mixR[i];double rms=Math.sqrt(power/n);envelope=.85*envelope+.15*rms;
  double boost=Math.min(5,Math.max(1,.12/Math.max(.015,envelope)));
  for(int i=0;i<n;i++)filtered[i]=(short)Math.round(Math.max(-1,Math.min(.999969,mixR[i]*boost))*32768);
- if(monitor){if(!playing){output.play();playing=true;}output.write(filtered,0,n);}else if(playing){output.pause();output.flush();playing=false;}
+ if(monitor){if(!playing){output.play();playing=true;}int offset=0;while(offset<n&&running){int written=output.write(filtered,offset,n-offset);if(written<=0)throw new IllegalStateException("Ses çıkış hatası: "+written);offset+=written;}}else if(playing){output.pause();output.flush();playing=false;}
  if(listener!=null)listener.onAudio(filtered,bands);
  }
  }catch(Exception e){if(listener!=null)listener.onError(e);}
