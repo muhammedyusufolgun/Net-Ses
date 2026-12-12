@@ -23,27 +23,37 @@ public final class AudioEngine {
  int inSize=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
  int outSize=AudioTrack.getMinBufferSize(RATE,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT);
  if(inSize<=0||outSize<=0)throw new IllegalStateException("Audio format unavailable");
- input=new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(inSize,4096));
+ input=new AudioRecord(MediaRecorder.AudioSource.MIC,RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(inSize,4096));
  output=new AudioTrack(AudioManager.STREAM_MUSIC,RATE,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(outSize,4096),AudioTrack.MODE_STREAM);
  if(input.getState()!=AudioRecord.STATE_INITIALIZED||output.getState()!=AudioTrack.STATE_INITIALIZED)throw new IllegalStateException("Audio initialization failed");
- double[] lp=new double[5],a=new double[5];
- for(int j=0;j<5;j++)a[j]=1-Math.exp(-2*Math.PI*CUTS[j]/RATE);
- short[] raw=new short[480]; boolean playing=false;
+ short[] raw=new short[1024]; double envelope=0.02; boolean playing=false;
  input.startRecording();
  while(running){
  int n=input.read(raw,0,raw.length);
  if(n<=0){if(n<0)throw new IllegalStateException("Audio read: "+n);continue;}
  short[] filtered=new short[n];float[][] bands=new float[6][n];float[] g=gains;
- for(int i=0;i<n;i++){
- double x=raw[i]/32768.0, prev=0,sum=0;
- for(int j=0;j<5;j++){lp[j]+=a[j]*(x-lp[j]);double b=lp[j]-prev;prev=lp[j];bands[j][i]=(float)b;sum+=b*g[j];}
- double b=x-prev;bands[5][i]=(float)b;sum+=b*g[5];
- filtered[i]=(short)Math.round(Math.max(-1,Math.min(0.999969,sum))*32768);
+ int size=1024; double[] re=new double[size],im=new double[size];
+ for(int i=0;i<n;i++)re[i]=raw[i]/32768.0;
+ fft(re,im,false);
+ double[] mixR=new double[size],mixI=new double[size];
+ for(int band=0;band<6;band++){
+ double[] br=new double[size],bi=new double[size];
+ for(int k=0;k<size;k++){double hz=Math.min(k,size-k)*RATE/(double)size;int b=0;while(b<5&&hz>=CUTS[b])b++;if(b==band){br[k]=re[k];bi[k]=im[k];mixR[k]=re[k]*g[b];mixI[k]=im[k]*g[b];}}
+ fft(br,bi,true);for(int i=0;i<n;i++)bands[band][i]=(float)br[i];
  }
+ fft(mixR,mixI,true);
+ double power=0;for(int i=0;i<n;i++)power+=mixR[i]*mixR[i];double rms=Math.sqrt(power/n);envelope=.85*envelope+.15*rms;
+ double boost=Math.min(5,Math.max(1,.12/Math.max(.015,envelope)));
+ for(int i=0;i<n;i++)filtered[i]=(short)Math.round(Math.max(-1,Math.min(.999969,mixR[i]*boost))*32768);
  if(monitor){if(!playing){output.play();playing=true;}output.write(filtered,0,n);}else if(playing){output.pause();output.flush();playing=false;}
  if(listener!=null)listener.onAudio(filtered,bands);
  }
  }catch(Exception e){if(listener!=null)listener.onError(e);}
  finally{if(input!=null){try{input.stop();}catch(Exception ignored){}input.release();}if(output!=null){try{output.stop();}catch(Exception ignored){}output.release();}synchronized(this){running=false;worker=null;}}
+ }
+ private static void fft(double[] r,double[] im,boolean inverse){
+ int n=r.length;for(int i=1,j=0;i<n;i++){int bit=n>>1;for(; (j&bit)!=0;bit>>=1)j^=bit;j^=bit;if(i<j){double t=r[i];r[i]=r[j];r[j]=t;t=im[i];im[i]=im[j];im[j]=t;}}
+ for(int len=2;len<=n;len<<=1){double angle=(inverse?2:-2)*Math.PI/len;for(int i=0;i<n;i+=len){for(int j=0;j<len/2;j++){double c=Math.cos(angle*j),s=Math.sin(angle*j);int a=i+j,b=a+len/2;double x=r[b]*c-im[b]*s,y=r[b]*s+im[b]*c;r[b]=r[a]-x;im[b]=im[a]-y;r[a]+=x;im[a]+=y;}}}
+ if(inverse)for(int i=0;i<n;i++){r[i]/=n;im[i]/=n;}
  }
 }
