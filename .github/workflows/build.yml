@@ -15,7 +15,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
       - name: Build native MP3 encoder
         run: |
           sdkmanager --install "ndk;27.2.12479018" "platforms;android-35"
