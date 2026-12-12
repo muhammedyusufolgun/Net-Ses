@@ -8,6 +8,7 @@ public final class AudioEngine {
  public static final int RATE=48000;
  public static final float[] CUTS={100,300,1000,3000,7000};
  private volatile float[] gains={1,1,1,1,1,1};
+ public volatile boolean noiseReduction=false, clarity=false, leveling=false;
  private volatile boolean running=false, monitor=false;
  private Thread worker;
  private final Listener listener;
@@ -27,7 +28,7 @@ public final class AudioEngine {
  output=new AudioTrack.Builder().setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).setAudioFormat(new AudioFormat.Builder().setSampleRate(RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()).setBufferSizeInBytes(Math.max(outSize,8192)).setTransferMode(AudioTrack.MODE_STREAM).build();
  output.setVolume(0.85f);
  if(input.getState()!=AudioRecord.STATE_INITIALIZED||output.getState()!=AudioTrack.STATE_INITIALIZED)throw new IllegalStateException("Audio initialization failed");
- short[] raw=new short[1024]; double envelope=0.02; boolean playing=false;
+ short[] raw=new short[1024]; double envelope=0.02; double[] noise=new double[1024]; boolean first=true; boolean playing=false;
  input.startRecording();if(input.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IllegalStateException("Mikrofon başlatılamadı");
  while(running){
  int n=input.read(raw,0,raw.length);
@@ -35,7 +36,7 @@ public final class AudioEngine {
  short[] filtered=new short[n];float[][] bands=new float[6][n];float[] g=gains;
  int size=1024; double[] re=new double[size],im=new double[size];
  for(int i=0;i<n;i++)re[i]=raw[i]/32768.0;
- fft(re,im,false);
+ fft(re,im,false); for(int k=0;k<size;k++){double mag=Math.hypot(re[k],im[k]);noise[k]=first?mag*.25:Math.min(mag,noise[k]*1.002+.00001);if(noiseReduction){double factor=Math.max(.12,1-1.4*noise[k]/Math.max(.00001,mag));re[k]*=factor;im[k]*=factor;}if(clarity){double hz=Math.min(k,size-k)*RATE/(double)size;double factor=hz>=1200&&hz<=4200?1.5:1;re[k]*=factor;im[k]*=factor;}}first=false;
  double[] mixR=new double[size],mixI=new double[size];
  for(int band=0;band<6;band++){
  double[] br=new double[size],bi=new double[size];
@@ -44,7 +45,7 @@ public final class AudioEngine {
  }
  fft(mixR,mixI,true);
  double power=0;for(int i=0;i<n;i++)power+=mixR[i]*mixR[i];double rms=Math.sqrt(power/n);envelope=.85*envelope+.15*rms;
- double boost=Math.min(5,Math.max(1,.12/Math.max(.015,envelope)));
+ double boost=leveling?Math.min(6,Math.max(.5,.15/Math.max(.015,envelope))):Math.min(3,Math.max(1,.08/Math.max(.015,envelope)));
  for(int i=0;i<n;i++)filtered[i]=(short)Math.round(Math.max(-1,Math.min(.999969,mixR[i]*boost))*32768);
  if(monitor){if(!playing){output.play();playing=true;}int offset=0;while(offset<n&&running){int written=output.write(filtered,offset,n-offset);if(written<=0)throw new IllegalStateException("Ses çıkış hatası: "+written);offset+=written;}}else if(playing){output.pause();output.flush();playing=false;}
  if(listener!=null)listener.onAudio(filtered,bands);
