@@ -15,6 +15,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Build native MP3 encoder
+        run: |
+          sdkmanager "ndk;27.2.12479018"
+          curl -fL --retry 3 https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz -o /tmp/lame.tar.gz
+          tar -xzf /tmp/lame.tar.gz -C /tmp
+          export TOOL="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC="$TOOL/aarch64-linux-android29-clang" AR="$TOOL/llvm-ar" RANLIB="$TOOL/llvm-ranlib" CFLAGS="-O2 -fPIC"
+          cd /tmp/lame-3.100
+          ./configure --host=aarch64-linux-android --disable-shared --enable-static --disable-frontend
+          make -C libmp3lame -j2
+          cd "$GITHUB_WORKSPACE"
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          "$CC" -shared -fPIC -I/tmp/lame-3.100/include app/src/main/cpp/encoder.c /tmp/lame-3.100/libmp3lame/.libs/libmp3lame.a -lm -o app/src/main/jniLibs/arm64-v8a/libnetsesmp3.so
       - run: gradle :app:assembleDebug --stacktrace
       - run: cp app/build/outputs/apk/debug/app-debug.apk Net-Ses.apk
       - uses: actions/upload-artifact@v4
