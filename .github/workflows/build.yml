@@ -22,13 +22,17 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '9.3.1'
       - uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools'
       - name: Build native MP3 encoder
         run: |
-          sdkmanager --install "ndk;27.2.12479018" "platforms;android-35"
+          sdkmanager --list --channel=3 > /tmp/netses-sdk-list
+          PLATFORM=$(awk -F'|' '/^[ \t]*platforms;android-37(\.0)?[ \t]*\|/{gsub(/^[ \t]+|[ \t]+$/, "", $1); print $1; exit}' /tmp/netses-sdk-list)
+          if [[ -z "$PLATFORM" ]]; then echo "::error::Android 17 SDK platform missing"; exit 1; fi
+          sdkmanager --install --channel=3 "ndk;27.2.12479018" "$PLATFORM" "build-tools;36.0.0"
+          echo "NETSES_ANDROID_JAR=$ANDROID_HOME/${PLATFORM/;/\/}/android.jar" >> "$GITHUB_ENV"
           curl -fL --retry 3 https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz -o /tmp/lame.tar.gz
           echo "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e  /tmp/lame.tar.gz" | sha256sum -c -
           tar -xzf /tmp/lame.tar.gz -C /tmp
@@ -81,16 +85,17 @@ jobs:
         run: |
           python3 tests/check_privacy.py
           mkdir -p /tmp/netses-test
-          javac -cp "$ANDROID_HOME/platforms/android-35/android.jar" -d /tmp/netses-test app/src/main/java/com/olgun/netses/AudioEngine.java app/src/main/java/com/olgun/netses/SoundProfiles.java app/src/main/java/com/olgun/netses/SpeechCleaner.java tests/DspTest.java tests/SoundProfilesTest.java app/src/main/java/com/olgun/netses/NeuralCleaner.java app/src/main/java/com/olgun/netses/RecordingQueue.java tests/SpeechCleanerTest.java tests/NeuralCleanerTest.java tests/RecordingQueueTest.java app/src/main/java/com/olgun/netses/VoiceProcessor.java app/src/main/java/com/olgun/netses/MonitorBuffer.java tests/VoiceProcessorTest.java app/src/main/java/com/olgun/netses/AdaptiveMask.java app/src/main/java/com/olgun/netses/WavPcm.java tests/AdaptiveMaskTest.java tests/WavPcmTest.java tests/SpeechFixtureTest.java app/src/main/java/com/olgun/netses/EncryptedPcm.java tests/EncryptedPcmTest.java
-          java -cp "/tmp/netses-test:$ANDROID_HOME/platforms/android-35/android.jar" com.olgun.netses.DspTest
-          java -cp "/tmp/netses-test:$ANDROID_HOME/platforms/android-35/android.jar" com.olgun.netses.SoundProfilesTest
-          java -cp "/tmp/netses-test:$ANDROID_HOME/platforms/android-35/android.jar" com.olgun.netses.SpeechCleanerTest
+          javac -cp "$NETSES_ANDROID_JAR" -d /tmp/netses-test app/src/main/java/com/olgun/netses/AudioEngine.java app/src/main/java/com/olgun/netses/SoundProfiles.java app/src/main/java/com/olgun/netses/SpeechCleaner.java tests/DspTest.java tests/SoundProfilesTest.java app/src/main/java/com/olgun/netses/NeuralCleaner.java app/src/main/java/com/olgun/netses/RecordingQueue.java tests/SpeechCleanerTest.java tests/NeuralCleanerTest.java tests/RecordingQueueTest.java app/src/main/java/com/olgun/netses/VoiceProcessor.java app/src/main/java/com/olgun/netses/MonitorBuffer.java tests/VoiceProcessorTest.java app/src/main/java/com/olgun/netses/AdaptiveMask.java app/src/main/java/com/olgun/netses/WavPcm.java tests/AdaptiveMaskTest.java tests/WavPcmTest.java tests/SpeechFixtureTest.java app/src/main/java/com/olgun/netses/EncryptedPcm.java tests/EncryptedPcmTest.java app/src/main/java/com/olgun/netses/PortableBackup.java tests/PortableBackupTest.java
+          java -cp "/tmp/netses-test:$NETSES_ANDROID_JAR" com.olgun.netses.DspTest
+          java -cp "/tmp/netses-test:$NETSES_ANDROID_JAR" com.olgun.netses.SoundProfilesTest
+          java -cp "/tmp/netses-test:$NETSES_ANDROID_JAR" com.olgun.netses.SpeechCleanerTest
           java -Djava.library.path=/tmp/netses-native -cp /tmp/netses-test com.olgun.netses.NeuralCleanerTest
           java -cp /tmp/netses-test com.olgun.netses.RecordingQueueTest
-          java -Djava.library.path=/tmp/netses-native -cp "/tmp/netses-test:$ANDROID_HOME/platforms/android-35/android.jar" com.olgun.netses.VoiceProcessorTest
+          java -Djava.library.path=/tmp/netses-native -cp "/tmp/netses-test:$NETSES_ANDROID_JAR" com.olgun.netses.VoiceProcessorTest
           java -cp /tmp/netses-test com.olgun.netses.AdaptiveMaskTest
           java -cp /tmp/netses-test com.olgun.netses.WavPcmTest
           java -cp /tmp/netses-test com.olgun.netses.EncryptedPcmTest
+          java -cp /tmp/netses-test com.olgun.netses.PortableBackupTest
           # Generate a new speech sample in CI; no user recording is uploaded.
           if ! command -v espeak-ng >/dev/null || ! command -v ffmpeg >/dev/null; then
             sudo apt-get update -qq
@@ -98,7 +103,7 @@ jobs:
           fi
           espeak-ng -v tr -s 150 -w /tmp/netses-fixture.wav "Bugün ses kalitesini ölçüyoruz. Bu konuşma tamamen yapay olarak oluşturulmuştur. Uzak mesafeden gelen kelimeler anlaşılır olmalıdır."
           ffmpeg -v error -i /tmp/netses-fixture.wav -f s16le -ac 1 -ar 48000 -y /tmp/netses-fixture.pcm
-          java -Djava.library.path=/tmp/netses-native -cp "/tmp/netses-test:$ANDROID_HOME/platforms/android-35/android.jar" com.olgun.netses.SpeechFixtureTest /tmp/netses-fixture.pcm
+          java -Djava.library.path=/tmp/netses-native -cp "/tmp/netses-test:$NETSES_ANDROID_JAR" com.olgun.netses.SpeechFixtureTest /tmp/netses-fixture.pcm
       - name: Verify release signing using a disposable test key
         run: |
           set -euo pipefail
@@ -223,4 +228,5 @@ jobs:
           name: Net-Ses-Android17-Test-Result
           path: android17-test.txt
           if-no-files-found: ignore
+
 

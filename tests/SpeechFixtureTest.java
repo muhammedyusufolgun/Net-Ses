@@ -23,7 +23,7 @@ public final class SpeechFixtureTest{
   double corr=dot/Math.sqrt(rr*yy),projected=dot*dot/rr,residual=yy-projected;
   double inputProjection=dx*dx/rr;
   double inSnr=10*Math.log10(inputProjection/Math.max(1,xx-inputProjection)),outSnr=10*Math.log10(projected/Math.max(1,residual));
-  if(corr<.45||outSnr<inSnr-7)throw new AssertionError("TTS speech preservation: "+corr+" "+outSnr);
+  if(corr<.80||outSnr<4.61)throw new AssertionError("TTS regression against v3.2 (4.61 dB): "+corr+" "+outSnr);
   System.out.printf("Generated Turkish speech: input SNR %.2f dB, scale-invariant output SNR %.2f dB, correlation %.3f%n",inSnr,outSnr,corr);
  }
 }

@@ -13,7 +13,7 @@ final class RecordingSession {
     private String captureError;
     volatile String message = "Dinleme kapalı";
     volatile String lastRecording = "Kayıt yok";
-    volatile boolean listening, starting, stopping, wav, encrypted, recovering;
+    volatile boolean listening, starting, stopping, wav, encrypted, recovering, backupBusy;
     final boolean[] profiles = new boolean[8];
     private final Handler main = new Handler(Looper.getMainLooper());
     final AudioEngine engine = new AudioEngine(new AudioEngine.Listener() {
@@ -68,7 +68,7 @@ final class RecordingSession {
     }
     private boolean settingsLoaded, recoveryChecked;
     void recoverPrivate(Context context){
-        if(recoveryChecked||recorder!=null||starting)return;
+        if(recoveryChecked||recorder!=null||starting||backupBusy)return;
         recoveryChecked=true;recovering=true;
         Context app=context.getApplicationContext();
         new Thread(()->{String result=PrivateRecordings.recover(app);main.post(()->{recovering=false;if(!result.isEmpty())message=result;});},"NetSesRecovery").start();

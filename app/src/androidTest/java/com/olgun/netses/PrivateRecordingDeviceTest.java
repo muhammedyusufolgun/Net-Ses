@@ -40,4 +40,18 @@ public class PrivateRecordingDeviceTest{
    }
   }finally{file.delete();r.part.delete();}
  }
+ @Test public void portableBackupRoundTrip()throws Exception{
+  Context c=InstrumentationRegistry.getInstrumentation().getTargetContext();
+  PrivateRecordings.Recording r=new PrivateRecordings.Recording(c,"Backup-test-"+java.util.UUID.randomUUID()+".nse");
+  File restored=null;byte[] pcm=new byte[65536];new java.util.Random(44).nextBytes(pcm);
+  char[] pass="Test-only high entropy passphrase".toCharArray();
+  try{
+   r.append(pcm,pcm.length);r.close();
+   java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();
+   PrivateRecordings.exportBackup(r.target,bytes,pass);
+   restored=PrivateRecordings.importBackup(c,new java.io.ByteArrayInputStream(bytes.toByteArray()),pass);
+   try(MediaDataSource source=PrivateRecordings.source(restored)){byte[] actual=new byte[pcm.length];assertEquals(pcm.length,source.readAt(44,actual,0,actual.length));assertArrayEquals(pcm,actual);}
+  }finally{r.target.delete();r.part.delete();if(restored!=null)restored.delete();java.util.Arrays.fill(pass,'\0');}
+ }
+
 }

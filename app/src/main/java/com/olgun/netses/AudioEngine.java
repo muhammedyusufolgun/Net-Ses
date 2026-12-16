@@ -80,7 +80,7 @@ public final class AudioEngine {
  short[] raw=new short[512],filtered=new short[512],monitored=new short[512];
  processor=new VoiceProcessor();
  SpeechCleaner.MonitorLimiter monitorLimiter=new SpeechCleaner.MonitorLimiter();
- MonitorBuffer monitorBuffer=new MonitorBuffer(4096);
+ MonitorBuffer monitorBuffer=new MonitorBuffer(2048);
  boolean playing=false;
  input.startRecording();if(input.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IllegalStateException("Mikrofon başlatılamadı");
  while(running){
@@ -142,7 +142,7 @@ public final class AudioEngine {
   return new AudioTrack.Builder()
    .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
    .setAudioFormat(new AudioFormat.Builder().setSampleRate(RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-   .setBufferSizeInBytes(Math.max(minimum,8192)).setTransferMode(AudioTrack.MODE_STREAM)
+   .setBufferSizeInBytes(Math.max(minimum,4096)).setTransferMode(AudioTrack.MODE_STREAM)
    .setPerformanceMode(lowLatency?AudioTrack.PERFORMANCE_MODE_LOW_LATENCY:AudioTrack.PERFORMANCE_MODE_NONE).build();
  }
  private static final int[] BAND=new int[1024];

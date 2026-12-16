@@ -45,7 +45,8 @@ final class PrivateRecordings {
  }
  static String recover(Context c){
   try{
-   File[] parts=folder(c).listFiles((d,n)->n.endsWith(".nse.part"));if(parts==null||parts.length==0)return "";
+   File dir=folder(c);File[] imports=dir.listFiles((d,n)->n.endsWith(".nse.import"));if(imports!=null)for(File f:imports)f.delete();
+   File[] parts=dir.listFiles((d,n)->n.endsWith(".nse.part"));if(parts==null||parts.length==0)return "";
    SecretKey key=key(false);int count=0,errors=0;
    for(File part:parts){
     try{
@@ -61,6 +62,26 @@ final class PrivateRecordings {
  }
  static File[] list(Context c)throws IOException{
   File[] files=folder(c).listFiles((d,n)->n.endsWith(".nse"));return files==null?new File[0]:files;
+ }
+ static void exportBackup(File path,OutputStream out,char[] pass)throws IOException{
+  try(EncryptedPcm.Reader reader=new EncryptedPcm.Reader(path,key(false))){
+   final long[] pos={0};
+   PortableBackup.write(out,pass,buffer->{int n=reader.read(pos[0],buffer,0,buffer.length);if(n>0)pos[0]+=n;return n;});
+  }
+ }
+ static File importBackup(Context context,InputStream in,char[] pass)throws IOException{
+  File dir=folder(context);
+  String name="Net-Ses-Yedek-"+java.util.UUID.randomUUID()+".nse";
+  File target=new File(dir,name),staging=new File(dir,name+".import");
+  if(!staging.createNewFile())throw new IOException("Geçici kayıt oluşturulamadı");
+  boolean ok=false;
+  try{
+   try(EncryptedPcm.Writer writer=new EncryptedPcm.Writer(staging,key(true))){
+    PortableBackup.read(in,pass,writer::append);
+   }
+   if(target.exists()||!staging.renameTo(target))throw new IOException("Yedek kaydedilemedi");
+   ok=true;return target;
+  }finally{if(!ok)staging.delete();}
  }
  static MediaDataSource source(File path)throws IOException{
   EncryptedPcm.Reader reader=new EncryptedPcm.Reader(path,key(false));

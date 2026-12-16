@@ -23,12 +23,21 @@ public final class VoiceProcessorTest {
      in[i]=(short)(400*Math.sin(2*Math.PI*230*t)+180*Math.sin(2*Math.PI*690*t)+100*Math.sin(2*Math.PI*2530*t)+50*Math.sin(2*Math.PI*5290*t));
     }
     double input=0;for(short v:in)input+=(double)v*v;
-    p.process(in,out,eq,1,.65,.50,false,false,false,false);
+    p.process(in,out,eq,1,.65,.50,true,false,false,false);
     double power=0;for(short v:out){power+=(double)v*v;if(Math.abs((int)v)>26900)throw new AssertionError("Peak limit");}
     if(f>150){double ratio=Math.sqrt(power/input);min=Math.min(min,ratio);max=Math.max(max,ratio);sum+=ratio;raw+=input;count++;}
    }
    if(min<.25||max/min>4||sum/count<.60)throw new AssertionError("Quiet voice pumping min="+min+" max="+max+" mean="+sum/count);
    System.out.printf("Quiet voice RMS gain min %.3f max %.3f mean %.3f; no hard gate%n",min,max,sum/count);
+  }
+  // Neutral mode must preserve amplitude and spectral shape (apart from fixed buffering).
+  try(VoiceProcessor p=new VoiceProcessor()){
+   short[] input=new short[512],output=new short[512],all=new short[512*24];
+   for(int frame=0;frame<24;frame++){
+    for(int i=0;i<512;i++){int j=frame*512+i;all[j]=input[i]=(short)(3000*Math.sin(j*.11)+700*Math.sin(j*.53));}
+    p.process(input,output,eq,1,0,0,false,false,false,false);
+    if(frame>=8)for(int i=0;i<512;i++)if(Math.abs(output[i]-all[frame*512+i-NeuralCleaner.DELAY-512])>3)throw new AssertionError("Natural-mode waveform");
+   }
   }
   MonitorBuffer b=new MonitorBuffer(8);short[] a={1,2,3,4},z={5,6,7,8};b.offer(a,4);
   java.util.ArrayList<Short> got=new java.util.ArrayList<>();

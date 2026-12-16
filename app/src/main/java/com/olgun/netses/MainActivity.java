@@ -25,6 +25,7 @@ public class MainActivity extends Activity {
  TextView status, recordButton, recordInfo, listenButton, time, playButton, stopButton, deleteButton, selectedFile,formatButton;
  android.net.Uri selectedUri; java.io.File selectedPrivate; MediaDataSource privateSource; String selectedName;
  boolean pendingRecord, seeking;
+ java.io.File pendingBackup;
  int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
  GradientDrawable bg(int color, int stroke, int radius){
   GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));
@@ -119,6 +120,9 @@ public class MainActivity extends Activity {
   stopButton=button(playRow,"Durdur",WHITE,INK,()->{if(player!=null)try{player.pause();player.seekTo(0);session.message="Oynatma durduruldu";}catch(Exception ignored){}refreshUi();});stopButton.setTextSize(12);
   playButton=button(playRow,"Oynat",BLUE_LIGHT,BLUE,()->{if(session.recorder!=null||session.starting){session.message="Önce kaydı durdurun";return;}if(player!=null)try{session.monitor(false);if(player.isPlaying()){player.pause();session.message="Oynatma duraklatıldı";}else{player.start();session.message="Kayıt oynatılıyor";}}catch(Exception e){session.message="Oynatma hatası";}refreshUi();});playButton.setTextSize(12);
   deleteButton=button(playRow,"Sil",WHITE,RED,()->deleteSelected());deleteButton.setTextSize(12);
+    LinearLayout backupRow=row();playback.addView(backupRow);
+  button(backupRow,"Şifreli yedek al",WHITE,BLUE,()->chooseBackup(true));
+  button(backupRow,"Yedeği aç",WHITE,BLUE,()->chooseBackup(false));
   TextView sign=label("Muhammed Yusuf OLGUN",12,MUTED);sign.setGravity(Gravity.CENTER);root.addView(sign,new LinearLayout.LayoutParams(-1,dp(36)));
   refresh=new Runnable(){public void run(){refreshUi();handler.postDelayed(this,250);}};refreshUi();
   if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED&&!getPreferences(0).getBoolean("notificationAsked",false)){
@@ -134,26 +138,68 @@ public class MainActivity extends Activity {
   String current=session.stopping?"Dosya tamamlanıyor…":rec!=null&&session.listening?rec.format()+" kayıt açık • Dinleme açık":session.message;
   formatButton.setText(session.encrypted?"Kayıt biçimi: Şifreli WAV • AES-256":session.wav?"Kayıt biçimi: WAV • Kayıpsız":"Kayıt biçimi: MP3 HD • 256 kbps");formatButton.setEnabled(rec==null&&!session.starting);formatButton.setAlpha(formatButton.isEnabled()?1f:.5f);
   if((session.listening||rec!=null)&&!engine.routingStatus.isEmpty())current+="\n"+engine.routingStatus;
-  if(session.recovering)current="Şifreli kayıtlar doğrulanıyor…";status.setText(current);recordButton.setEnabled(!session.stopping&&!session.recovering);
+  if(session.recovering)current="Şifreli kayıtlar doğrulanıyor…";status.setText(current);recordButton.setEnabled(!session.stopping&&!session.recovering&&!session.backupBusy);
   recordInfo.setText(rec!=null?"Kayıt süresi: "+fmt((int)Math.min(Integer.MAX_VALUE,rec.samples*1000/48000))+"  •  "+rec.format():session.lastRecording);
-  boolean ready=player!=null;boolean canDelete=(selectedUri!=null||selectedPrivate!=null)&&session.recorder==null&&!session.starting;deleteButton.setEnabled(canDelete);deleteButton.setAlpha(canDelete?1f:.5f);progress.setEnabled(ready);playButton.setEnabled(ready);stopButton.setEnabled(ready);playButton.setAlpha(ready?1f:.5f);stopButton.setAlpha(ready?1f:.5f);
+  boolean ready=player!=null;boolean canDelete=(selectedUri!=null||selectedPrivate!=null)&&session.recorder==null&&!session.starting&&!session.backupBusy;deleteButton.setEnabled(canDelete);deleteButton.setAlpha(canDelete?1f:.5f);progress.setEnabled(ready);playButton.setEnabled(ready);stopButton.setEnabled(ready);playButton.setAlpha(ready?1f:.5f);stopButton.setAlpha(ready?1f:.5f);
   if(!ready){progress.setProgress(0);time.setText("00:00 / 00:00");playButton.setText("Oynat");}else try{if(!seeking)progress.setProgress(player.getCurrentPosition());time.setText(fmt(player.getCurrentPosition())+" / "+fmt(player.getDuration()));playButton.setText(player.isPlaying()?"Duraklat":"Oynat");}catch(Exception ignored){}
  }
  String fmt(int ms){return String.format(Locale.ROOT,"%02d:%02d",ms/60000,ms/1000%60);}
  @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==1){boolean rec=pendingRecord;pendingRecord=false;if(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED){if(rec)beginRecording();else startListening();}else session.message="Mikrofon izni verilmedi";}}
  void startListening(){if(player!=null&&player.isPlaying())player.pause();session.monitor(true);session.message="Dinleme açık • Kulaklık kullanın";}
  boolean permission(){if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)return true;requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},1);return false;}
- @Override protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);if(r==7&&c==RESULT_OK&&d!=null)try{releasePlayer();selectedPrivate=null;selectedUri=null;selectedName=null;player=MediaPlayer.create(this,d.getData());progress.setMax(player.getDuration());}catch(Exception e){Toast.makeText(this,"Dosya açılamadı",0).show();}}
+ @Override protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);
+  if(r==80||r==81){
+   if(c!=RESULT_OK||d==null||d.getData()==null){pendingBackup=null;return;}
+   java.io.File file=pendingBackup;pendingBackup=null;
+   if(r==80&&file==null){session.message="Kayıt yeniden seçilmeli";return;}
+   backupPassword(d.getData(),r==80,file);return;
+  }
+  if(r==7&&c==RESULT_OK&&d!=null)try{releasePlayer();selectedPrivate=null;selectedUri=null;selectedName=null;player=MediaPlayer.create(this,d.getData());progress.setMax(player.getDuration());}catch(Exception e){Toast.makeText(this,"Dosya açılamadı",0).show();}}
+ void chooseBackup(boolean export){
+  if(session.backupBusy||session.recorder!=null||session.starting||session.recovering){session.message="Önce işlemi veya kaydı tamamlayın";return;}
+  if(export&&selectedPrivate==null){session.message="Önce şifreli WAV kaydı seçin";return;}
+  if(export)pendingBackup=selectedPrivate;
+  Intent intent=new Intent(export?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT);
+  intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType(export?"application/octet-stream":"*/*");
+  intent.putExtra(Intent.EXTRA_LOCAL_ONLY,true);
+  if(export)intent.putExtra(Intent.EXTRA_TITLE,selectedPrivate.getName()+".nsb");
+  try{startActivityForResult(intent,export?80:81);}catch(Exception e){pendingBackup=null;session.message="Dosya seçici açılamadı";}
+ }
+ void backupPassword(android.net.Uri uri,boolean export,java.io.File file){
+  if(session.backupBusy||session.recorder!=null||session.starting||session.recovering){session.message="Önce kaydı tamamlayın";return;}
+  LinearLayout fields=column();fields.setPadding(dp(20),dp(8),dp(20),0);
+  EditText pass=new EditText(this);pass.setSingleLine(true);pass.setHint("En az 12 karakter");pass.setInputType(129);fields.addView(pass);
+  EditText confirm=new EditText(this);if(export){confirm.setSingleLine(true);confirm.setHint("Parolayı tekrar girin");confirm.setInputType(129);fields.addView(confirm);}
+  AlertDialog dialog=new AlertDialog.Builder(this).setTitle(export?"Şifreli yedek oluştur":"Şifreli yedeği geri yükle")
+   .setMessage(export?"Yalnızca yerel depolama seçin. Bu parola olmadan yedek açılamaz. Parolayı güvenli saklayın.":"Yedek doğrulanmadan kayıt listesine eklenmez.")
+   .setView(fields).setNegativeButton("Vazgeç",null).setPositiveButton("Devam",null).create();
+  dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+  dialog.show();
+  dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+   if(pass.length()<12||(export&&!pass.getText().toString().contentEquals(confirm.getText()))){pass.setError("En az 12 karakter ve eşleşen parola gerekli");return;}
+   char[] secret=new char[pass.length()];pass.getText().getChars(0,secret.length,secret,0);pass.setText("");confirm.setText("");dialog.dismiss();
+   session.backupBusy=true;session.message="Şifreli yedek işleniyor…";
+   new Thread(()->{
+    String result;
+    try{
+     if(export){try(java.io.OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new java.io.IOException("Dosya açılamadı");PrivateRecordings.exportBackup(file,out,secret);}result="Şifreli yedek kaydedildi";}
+     else{try(java.io.InputStream in=getContentResolver().openInputStream(uri)){if(in==null)throw new java.io.IOException("Dosya açılamadı");PrivateRecordings.importBackup(getApplicationContext(),in,secret);}result="Yedek doğrulandı ve özel kayıtlara eklendi";}
+    }catch(Exception e){result="Yedekleme başarısız: "+e.getMessage();}
+    finally{java.util.Arrays.fill(secret,'\0');}
+    String message=result;runOnUiThread(()->{session.backupBusy=false;session.message=message;});
+   },"NetSesBackup").start();
+  });
+ }
  void releasePlayer(){
   if(player!=null){player.release();player=null;}
   if(privateSource!=null){try{privateSource.close();}catch(Exception ignored){}privateSource=null;}
  }
  void deleteSelected(){
   final android.net.Uri uri=selectedUri;final java.io.File file=selectedPrivate;final String name=selectedName;
-  if((uri==null&&file==null)||session.recorder!=null||session.starting)return;
+  if((uri==null&&file==null)||session.recorder!=null||session.starting||session.backupBusy)return;
   new AlertDialog.Builder(this).setTitle("Kaydı sil").setMessage(name+" kalıcı olarak silinsin mi?")
    .setNegativeButton("Vazgeç",null).setPositiveButton("Sil",(dialog,which)->{
-     if(session.recorder!=null||session.starting||!java.util.Objects.equals(uri,selectedUri)||!java.util.Objects.equals(file,selectedPrivate))return;
+     if(session.recorder!=null||session.starting||session.backupBusy||!java.util.Objects.equals(uri,selectedUri)||!java.util.Objects.equals(file,selectedPrivate))return;
      try{
       releasePlayer();
       if(file!=null){if(!file.delete())throw new IllegalStateException("Şifreli dosya silinemedi");}
@@ -201,12 +247,12 @@ public class MainActivity extends Activity {
   for(int j=0;j<6;j++)controls[j].setProgress(v[j+4]);
   session.applyProfileFlags();session.saveSettings(this);
   // Explicit controls keep ongoing monitoring and recording intact when profiles change.
-  if(enabled&&!session.listening&&permission())startListening();
+  // Changing settings must not silently activate microphone.
   refreshUi();
  }
  void beginRecording(){
  if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){pendingRecord=true;permission();return;}
- if(session.starting || session.recorder!=null||session.recovering)return;
+ if(session.starting || session.recorder!=null||session.recovering||session.backupBusy)return;
  try{if(player!=null&&player.isPlaying())player.pause();session.starting=true;session.message="Kayıt hazırlanıyor";startForegroundService(new Intent(this,RecordingService.class));}
  catch(Exception e){session.starting=false;session.message="Kayıt hatası: "+e.getMessage();}
  }
