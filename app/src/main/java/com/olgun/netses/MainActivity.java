@@ -97,7 +97,7 @@ public class MainActivity extends Activity {
   LinearLayout settings=card();settings.addView(heading("Ses ayarları"));space(settings,6);
   filters.add(slider(settings,"Mikrofon hassasiyeti",Math.round(engine.sensitivity*100),300,v->engine.sensitivity=v/100f));
   filters.add(slider(settings,"Kulaklık ses gücü",Math.round(engine.outputGain*100),500,v->engine.outputGain=v/100f));
-  filters.add(slider(settings,"Gürültü azaltma",engine.noiseReduction?Math.round(engine.noiseAmount*100):0,100,v->{engine.noiseAmount=v/100f;engine.noiseReduction=v>0;}));
+  filters.add(slider(settings,"Ek gürültü azaltma",engine.noiseReduction?Math.round(engine.noiseAmount*100):0,100,v->{engine.noiseAmount=v/100f;engine.noiseReduction=v>0;}));
   filters.add(slider(settings,"Konuşma netliği",engine.clarity?Math.round(engine.speechAmount*100):0,200,v->{engine.speechAmount=v/100f;engine.clarity=v>0;}));
   space(settings,6);settings.addView(heading("6 bant ekolayzır"));
   for(int j=0;j<6;j++){final int k=j;controls[j]=slider(settings,names[j],Math.round(engine.getGain(j)*100),200,v->engine.setGain(k,v/100f));}

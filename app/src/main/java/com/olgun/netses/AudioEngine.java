@@ -70,7 +70,12 @@ public final class AudioEngine {
  long lastRouteCheck=0, invalidMicSince=0;boolean hadHeadphones=hasHeadset(manager);
  routingStatus="Telefon mikrofonu doğrulanıyor";
  if(input.getState()!=AudioRecord.STATE_INITIALIZED||output.getState()!=AudioTrack.STATE_INITIALIZED)throw new IllegalStateException("Audio initialization failed");
- short[] raw=new short[512]; double[] history=new double[512], overlap=new double[512]; double hp=0,prev=0,gate=1,limiter=1; double[] notchX=new double[4],notchY=new double[4]; double[] smooth=new double[1024]; Arrays.fill(smooth,1); double envelope=0.02; double[] noise=new double[1024]; boolean first=true; boolean playing=false;
+ short[] raw=new short[512],filtered=new short[512],monitored=new short[512];
+ double[] history=new double[512],overlap=new double[512],re=new double[1024],im=new double[1024],mixR=new double[1024],mixI=new double[1024];
+ double hp=0,prev=0,limiter=1;double[] notchX=new double[8],notchY=new double[8];
+ double[] notchCos={Math.cos(2*Math.PI*50/RATE),Math.cos(2*Math.PI*60/RATE),Math.cos(2*Math.PI*100/RATE),Math.cos(2*Math.PI*120/RATE)};
+ SpeechCleaner cleaner=new SpeechCleaner();SpeechCleaner.MonitorLimiter monitorLimiter=new SpeechCleaner.MonitorLimiter();
+ double envelope=.02;boolean playing=false;
  input.startRecording();if(input.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IllegalStateException("Mikrofon başlatılamadı");
  while(running){
  long now=SystemClock.elapsedRealtime();
@@ -97,31 +102,48 @@ public final class AudioEngine {
   if(now-invalidMicSince>1800)throw new IllegalStateException("Telefon mikrofonu doğrulanamadı; kulaklık mikrofonu kullanılmadı");
   continue;
  }
- if(invalidMicSince!=0){Arrays.fill(history,0);Arrays.fill(overlap,0);invalidMicSince=0;}
+ if(invalidMicSince!=0){Arrays.fill(history,0);Arrays.fill(overlap,0);Arrays.fill(notchX,0);Arrays.fill(notchY,0);hp=prev=0;cleaner.reset();monitorLimiter.reset();invalidMicSince=0;}
  routingStatus="Giriş: Telefon mikrofonu";
- short[] filtered=new short[n];float[] g=gains;
- int size=1024; double[] re=new double[size],im=new double[size];
- if(n!=512)continue; for(int i=0;i<512;i++){re[i]=history[i];double x=raw[i]/32768.0;double pole=hum?.985:.997;hp=pole*(hp+x-prev);prev=x; x=hp;if(hum){for(int j=0;j<2;j++){double co=Math.cos(2*Math.PI*50*(j+1)/RATE), y=x-2*co*notchX[j*2]+notchX[j*2+1]+1.99*co*notchY[j*2]-.990025*notchY[j*2+1];notchX[j*2+1]=notchX[j*2];notchX[j*2]=x;notchY[j*2+1]=notchY[j*2];notchY[j*2]=y;x=y;}}history[i]=x;re[i+512]=history[i];} for(int i=0;i<size;i++)re[i]*=WINDOW[i];
- fft(re,im,false); for(int k=0;k<size;k++){double mag=Math.hypot(re[k],im[k]);noise[k]=first?mag*.5:Math.min(mag,noise[k]*1.008+.00002);if(noiseReduction||studio){double factor=Math.max(.12,1-(.3+2*noiseAmount)*noise[k]/Math.max(.00001,mag));smooth[k]=.75*smooth[k]+.25*factor;re[k]*=smooth[k];im[k]*=smooth[k];}if(clarity||studio){double hz=Math.min(k,size-k)*RATE/(double)size;double factor=hz>=1200&&hz<=4200?1+speechAmount:1;re[k]*=factor;im[k]*=factor;}}first=false; for(int k=0;k<size;k++){double hz=Math.min(k,size-k)*RATE/(double)size;double a=1;if(studio||hum){if(hz<75)a=.05;else if(hz<140)a=.65;}if(deesser&&hz>4500)a*=Math.max(.08,Math.min(.65,4500/Math.max(hz,1)*.55));re[k]*=a;im[k]*=a;}
- double[] mixR=new double[size],mixI=new double[size];
- for(int k=0;k<size;k++){int b=BAND[k];mixR[k]=re[k]*g[b];mixI[k]=im[k]*g[b];}
+ float[] g=gains;int size=1024;if(n!=512)continue;
+ Arrays.fill(im,0);
+ for(int i=0;i<512;i++){
+  re[i]=history[i];double x=raw[i]/32768.0;hp=.989*(hp+x-prev);prev=x;x=hp;
+  for(int j=0;j<(hum?4:2);j++){
+   double co=notchCos[j],radius=.9975;
+   double y=x-2*co*notchX[j*2]+notchX[j*2+1]+2*radius*co*notchY[j*2]-radius*radius*notchY[j*2+1];
+   notchX[j*2+1]=notchX[j*2];notchX[j*2]=x;notchY[j*2+1]=notchY[j*2];notchY[j*2]=y;x=y;
+  }
+  history[i]=x;re[i+512]=x;
+ }
+ for(int i=0;i<size;i++)re[i]*=WINDOW[i];
+ fft(re,im,false);
+ double suppression=noiseReduction?Math.max(.60,noiseAmount):.60;
+ if(studio)suppression=Math.max(.85,suppression);
+ double gate=cleaner.filter(re,im,suppression,hum,deesser);
+ for(int k=0;k<size;k++){
+  int band=BAND[k];double hz=Math.min(k,size-k)*RATE/(double)size;
+  double detail=(clarity||studio)&&hz>=1200&&hz<=4200?1+Math.min(.70,speechAmount)*gate:1;
+  mixR[k]=re[k]*g[band]*detail;mixI[k]=im[k]*g[band]*detail;
+ }
  fft(mixR,mixI,true); for(int i=0;i<512;i++){double v=mixR[i]*WINDOW[i]+overlap[i];overlap[i]=mixR[i+512]*WINDOW[i+512];mixR[i]=v;}
  double power=0;for(int i=0;i<n;i++)power+=mixR[i]*mixR[i];double rms=Math.sqrt(power/n);envelope=.85*envelope+.15*rms;
- double boost=(leveling||studio)?Math.min(2,Math.max(.5,.10/Math.max(.035,envelope))):1.0;
- double targetGate=(noiseReduction||studio||deesser)?Math.max(.04,Math.min(1,(rms-.0015)/.008)):1;gate+=(targetGate-gate)*(targetGate>gate?.65:.12);double gain=Math.min(8,sensitivity*boost)*gate;double peak=0;for(int i=0;i<n;i++)peak=Math.max(peak,Math.abs(mixR[i]*gain));double target=Math.min(1,.72/Math.max(.00001,peak));limiter=target<limiter?target:Math.min(target,limiter+.025);for(int i=0;i<n;i++)filtered[i]=(short)Math.round(Math.max(-.8,Math.min(.8,mixR[i]*gain*limiter))*32767);
+ double boost=(leveling||studio)&&gate>.6?Math.min(1.7,Math.max(.6,.10/Math.max(.045,envelope))):1.0;
+ double gain=Math.min(4,sensitivity*boost)*gate;
+ double peak=0;for(int i=0;i<n;i++)peak=Math.max(peak,Math.abs(mixR[i]*gain));
+ double target=Math.min(1,.72/Math.max(.00001,peak));limiter=target<limiter?target:Math.min(target,limiter+.018);
+ for(int i=0;i<n;i++)filtered[i]=(short)Math.round(Math.max(-.75,Math.min(.75,mixR[i]*gain*limiter))*32767);
  if(monitor){
   // Never select a Bluetooth call (SCO) microphone. Media playback handles A2DP/LE/wired.
   if(preferredOutput==null&&hadHeadphones){
    if(playing){output.pause();output.flush();playing=false;}
    routingStatus+=" • Kulaklık medya çıkışı bekleniyor";
   }else{
-   if(!playing){output.play();playing=true;}
+   if(!playing){monitorLimiter.reset();output.play();playing=true;}
    AudioDeviceInfo actualOutput=output.getRoutedDevice();
    boolean allowed=preferredOutput==null||headphones(actualOutput);
    if(allowed)routingStatus+=headphones(actualOutput)?" • Çıkış: Kulaklık":actualOutput==null?" • Çıkış doğrulanıyor":" • Çıkış: Telefon";
    else routingStatus+=" • Kulaklık çıkışı bekleniyor";
-   short[] monitored=new short[n];
-   if(allowed)for(int k=0;k<n;k++)monitored[k]=(short)Math.max(-32767,Math.min(32767,Math.round(filtered[k]*outputGain)));
+   if(allowed)monitorLimiter.apply(filtered,monitored,n,outputGain);else{Arrays.fill(monitored,(short)0);monitorLimiter.reset();}
    int offset=0;while(offset<n&&running){int written=output.write(monitored,offset,n-offset);if(written<=0)throw new IllegalStateException("Ses çıkış hatası: "+written);offset+=written;}
   }
  }else if(playing){output.pause();output.flush();playing=false;}
