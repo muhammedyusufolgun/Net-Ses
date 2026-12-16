@@ -1,4 +1,4 @@
-# Net Ses 2.1 Professional
+# Net Ses 3.0 Professional HD
 Çevrimdışı MP3 kaydı ve canlı ses filtreleme. Android 10+; ARM64 ve x86_64.
 Kayıtlar önceki sürümle aynı konumda, Download/Net Ses Kayıt klasöründedir.
 Mikrofon izni gerekir; arka plan kaydı için görünür sistem bildirimi ve mikrofon ön plan servisi kullanılır. Uygulama açılmadan mikrofon otomatik başlatılmaz.
@@ -21,3 +21,8 @@ Fiziksel Android 17 cihazında kayıt, kilit ekranı, filtre, oynatma ve kesinti
 - No hard voice gate, slowly varying level compensation, narrow hum filters, smoother EQ transitions and preserved speech presence frequencies. Prefer unprocessed phone mic capture with voice-recognition fallback.
 - MP3 192 kbps mono at 48 kHz; monitor FIFO retains partial writes and has a bounded size. Capture and MP3 queue remain independent of monitor backpressure.
 - Regression tests cover quiet voiced synthetic harmonics, zero-denoise alignment, fallback and partial monitor writes. The user's private sample is not included in source or CI. Actual voice recordings, headphone routing and Android 17 must still be checked on physical hardware.
+
+## 3.0 Professional HD
+Adaptive six-band residual mask with soft voice confidence, stationary-noise tracking and wind reduction; smooth neural strength and distant-mode gain. Optional Android acoustic echo cancellation only for speaker monitoring when supported; headphones remain phone-mic-only. MP3 HD 256 kbps or 48 kHz mono PCM16 lossless WAV, selectable before recording; existing files remain readable. WAV headers are updated at each sync and recovered after interruption (RIFF 4 GB limit). MP3/WAV capture is separated from disk IO with a 512-frame 5.46-second bounded queue. No network runtime permission or user sample in CI. Generated Turkish TTS fixture used for regression alongside synthetic tests. Real-device Android 17, battery, Bluetooth and long-duration tests remain required. Files in Downloads are not encrypted; a permanent release signing key must be supplied separately.
+
+Owner release signing is optional using GitHub Actions repository secrets NETSES_KEYSTORE_B64, NETSES_KEYSTORE_PASSWORD, NETSES_KEY_ALIAS and NETSES_KEY_PASSWORD, set by the repository owner. Never commit a keystore or password. Without all four secrets, CI produces a debug APK.

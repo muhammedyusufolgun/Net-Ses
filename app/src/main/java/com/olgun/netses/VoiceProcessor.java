@@ -7,6 +7,7 @@ final class VoiceProcessor implements AutoCloseable {
  static final int HOP=512, SIZE=1024, RATE=48000;
  private final NeuralCleaner neural=new NeuralCleaner();
  private final SpeechCleaner cleaner=new SpeechCleaner();
+ private final AdaptiveMask adaptive=new AdaptiveMask();
  private final double[] history=new double[HOP], overlap=new double[HOP], re=new double[SIZE], im=new double[SIZE];
  private final double[] smoothEq={1,1,1,1,1,1}, notchX=new double[8],notchY=new double[8];
  private static final double[] WINDOW=new double[SIZE], HZ=new double[SIZE], PRESENCE=new double[SIZE], EQ_FRACTION=new double[SIZE];
@@ -21,14 +22,16 @@ final class VoiceProcessor implements AutoCloseable {
  private double hp,prev,humMix,hissMix,clarityMix,manualGain=1, gain=1.5, limiter=1, voicedRms=.035;
  boolean neuralAvailable(){return neural.available();}
  void reset(){
-  neural.reset();cleaner.reset();Arrays.fill(history,0);Arrays.fill(overlap,0);Arrays.fill(notchX,0);Arrays.fill(notchY,0);
+  neural.reset();cleaner.reset();adaptive.reset();Arrays.fill(history,0);Arrays.fill(overlap,0);Arrays.fill(notchX,0);Arrays.fill(notchY,0);
   hp=prev=humMix=hissMix=clarityMix=0;manualGain=limiter=1;gain=1.5;voicedRms=.035;Arrays.fill(smoothEq,1);
  }
  void process(short[] raw,short[] out,float[] eq,double sensitivity,double noise,double clarity,boolean leveling,boolean hum,boolean hiss,boolean studio){
   double strength=SpeechCleaner.clamp(noise,0,1);
   // Studio and selected profiles raise denoising gently; never remove the entire direct signal.
   if(studio&&strength>0)strength=Math.max(.55,strength);
-  neural.filter(raw,.82*strength);
+  double vad=neural.speechProbability();
+  // Lower wetness for likely speech, higher for likely background; NeuralCleaner ramps changes.
+  neural.filter(raw,strength*(.86-.20*SpeechCleaner.clamp(vad,0,1)));
   Arrays.fill(im,0);humMix+=( (hum?1:0)-humMix)*.10;hissMix+=((hiss?1:0)-hissMix)*.10;
   clarityMix+=(SpeechCleaner.clamp(clarity,0,2)-clarityMix)*.10;
   for(int b=0;b<6;b++)smoothEq[b]+=(eq[b]-smoothEq[b])*.12;
@@ -48,6 +51,7 @@ final class VoiceProcessor implements AutoCloseable {
   AudioEngine.fft(re,im,false);
   // RNNoise already performs adaptive denoising. Do not re-gate its output.
   if(!neuralAvailable())cleaner.softFilter(re,im,strength);
+  else adaptive.apply(re,im,strength,neural.speechProbability());
   for(int k=0;k<SIZE;k++){
    double hz=HZ[k];
    // Smooth EQ transitions in log frequency, not abrupt band-edge steps.
@@ -69,8 +73,8 @@ final class VoiceProcessor implements AutoCloseable {
    voicedRms+=a*(rms-voicedRms);
   }
   double nextManual=manualGain+.08*(SpeechCleaner.clamp(sensitivity,0,3)-manualGain);
-  double maxBoost=leveling||studio?3.5:2.6;
-  double auto=SpeechCleaner.clamp(.055/Math.max(.006,voicedRms),.65,maxBoost);
+  double maxBoost=leveling||studio?4.0:2.8;
+  double auto=SpeechCleaner.clamp((leveling?.067:.055)/Math.max(.006,voicedRms),.65,maxBoost);
   double nextGain=gain+(speechEvidence?auto-gain:0)*(auto<gain?.025:.008);
   double limitTarget=Math.min(1,.80/Math.max(1e-9,peak*Math.max(manualGain,nextManual)*Math.max(gain,nextGain)));
   double nextLimiter=Math.min(limitTarget,limiter+.006);

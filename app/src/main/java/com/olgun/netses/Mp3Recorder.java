@@ -15,6 +15,10 @@ public final class Mp3Recorder {
     private final Uri uri;
     private final FileOutputStream out;
     private long handle, lastSync;
+    private final boolean wav;
+    private final byte[] pcmBytes=new byte[1024];
+    private boolean closed;
+    String format(){return wav?"WAV":"MP3 HD";}
     public final String name;
     public volatile long samples;
     public Uri getUri() { return uri; }
@@ -33,26 +37,32 @@ public final class Mp3Recorder {
         Uri uri = Uri.parse(saved);
         try (ParcelFileDescriptor fd = c.getContentResolver().openFileDescriptor(uri,"r")) {
             if (fd == null) return;
-            if (fd.getStatSize() > 0) {
+            boolean wav=journal(c).getBoolean("wav",false);
+            long size=fd.getStatSize();
+            if (size > (wav?WavPcm.HEADER:0)) {
+                if(wav){
+                    ParcelFileDescriptor rw=c.getContentResolver().openFileDescriptor(uri,"rw");
+                    if(rw==null)throw new IOException("WAV açılamadı");
+                    try(FileOutputStream file=new ParcelFileDescriptor.AutoCloseOutputStream(rw)){WavPcm.recover(file.getChannel());}
+                }
                 publish(c,uri);
                 RecordingSession.get().message = "Önceki kesintili kayıt kurtarıldı; son saniyeler eksik olabilir";
             } else c.getContentResolver().delete(uri,null,null);
-            journal(c).edit().remove("pending").commit();
+            journal(c).edit().remove("pending").remove("wav").commit();
         } catch (Exception e) {
             RecordingSession.get().message = "Önceki kayıt kurtarılamadı: "+e.getMessage();
         }
     }
-    public Mp3Recorder(Context c) throws IOException {
+    public Mp3Recorder(Context c,boolean wav) throws IOException {
+        this.wav=wav;
         context = c.getApplicationContext();
         recover(context);
         if (journal(context).contains("pending")) throw new IOException("Önceki kayıt henüz kurtarılamadı");
-        NativeLibrary.ensureLoaded();
-        handle = open();
-        if (handle==0) throw new IOException("MP3 kodlayıcı açılamadı");
-        name="Net-Ses-Kayıt-"+new java.text.SimpleDateFormat("dd.MM.yyyy-HH.mm.ss-SSS",java.util.Locale.ROOT).format(new java.util.Date())+".mp3";
+        if(!wav){NativeLibrary.ensureLoaded();handle=open();if(handle==0)throw new IOException("MP3 kodlayıcı açılamadı");}
+        name="Net-Ses-Kayıt-"+new java.text.SimpleDateFormat("dd.MM.yyyy-HH.mm.ss-SSS",java.util.Locale.ROOT).format(new java.util.Date())+(wav?".wav":".mp3");
         ContentValues v=new ContentValues();
         v.put(MediaStore.Downloads.DISPLAY_NAME,name);
-        v.put(MediaStore.Downloads.MIME_TYPE,"audio/mpeg");
+        v.put(MediaStore.Downloads.MIME_TYPE,wav?"audio/wav":"audio/mpeg");
         v.put(MediaStore.Downloads.RELATIVE_PATH,android.os.Environment.DIRECTORY_DOWNLOADS+"/Net Ses Kayıt/");
         v.put(MediaStore.Downloads.IS_PENDING,1);
         Uri u=null;
@@ -60,37 +70,42 @@ public final class Mp3Recorder {
         try {
             u=context.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,v);
             if(u==null)throw new IOException("Kayıt oluşturulamadı");
-            if(!journal(context).edit().putString("pending",u.toString()).commit()) throw new IOException("Kayıt günlüğü yazılamadı");
-            ParcelFileDescriptor fd=context.getContentResolver().openFileDescriptor(u,"w");
+            if(!journal(context).edit().putString("pending",u.toString()).putBoolean("wav",wav).commit()) throw new IOException("Kayıt günlüğü yazılamadı");
+            ParcelFileDescriptor fd=context.getContentResolver().openFileDescriptor(u,wav?"rw":"w");
             if(fd==null)throw new IOException("Dosya açılamadı");
             o=new ParcelFileDescriptor.AutoCloseOutputStream(fd);
+            if(wav){o.write(WavPcm.header(0));o.getFD().sync();}
         } catch(Exception e) {
-            finish(handle);handle=0;
+            if(handle!=0)finish(handle);handle=0;
             if(o!=null)try{o.close();}catch(IOException ignored){}
             if(u!=null)context.getContentResolver().delete(u,null,null);
-            journal(context).edit().remove("pending").commit();
+            journal(context).edit().remove("pending").remove("wav").commit();
             throw new IOException(e);
         }
         uri=u;out=o;
     }
     public synchronized void write(short[] a)throws IOException {
-        if(handle==0)return;
-        byte[] b=encode(handle,a);
-        if(b==null)throw new IOException("MP3 kodlama hatası");
-        out.write(b);samples+=a.length;
+        if(closed)return;
+        if(wav){
+            if((samples+a.length)*2>WavPcm.MAX_BYTES)throw new IOException("WAV 4 GB sınırı; mevcut kayıt korunuyor");
+            WavPcm.encode(a,pcmBytes);out.write(pcmBytes,0,a.length*2);
+        }else{
+            byte[] b=encode(handle,a);if(b==null)throw new IOException("MP3 kodlama hatası");out.write(b);
+        }
+        samples+=a.length;
         long now=android.os.SystemClock.elapsedRealtime();
-        if(now-lastSync>=2000){out.getFD().sync();lastSync=now;}
+        if(now-lastSync>=2000){if(wav)WavPcm.patch(out.getChannel(),samples*2);out.getFD().sync();lastSync=now;}
     }
     public synchronized void close()throws IOException {
-        if(handle==0)return;
+        if(closed)return;
+        closed=true;
         try {
-            long h=handle;handle=0;
-            byte[] b=finish(h);
-            if(b==null)throw new IOException("MP3 sonlandırma hatası");
-            out.write(b);out.flush();out.getFD().sync();out.close();
-            if(samples==0){context.getContentResolver().delete(uri,null,null);journal(context).edit().remove("pending").commit();throw new IOException("Mikrofondan ses alınmadı");}
+            if(wav)WavPcm.patch(out.getChannel(),samples*2);
+            else {long h=handle;handle=0;byte[] b=finish(h);if(b==null)throw new IOException("MP3 sonlandırma hatası");out.write(b);}
+            out.flush();out.getFD().sync();out.close();
+            if(samples==0){context.getContentResolver().delete(uri,null,null);journal(context).edit().remove("pending").remove("wav").commit();throw new IOException("Mikrofondan ses alınmadı");}
             publish(context,uri);
-            journal(context).edit().remove("pending").commit();
+            journal(context).edit().remove("pending").remove("wav").commit();
         }catch(Exception e) {
             try{out.close();}catch(Exception ignored){}
             // Keep the pending file/journal for recovery rather than deleting captured audio.
@@ -98,3 +113,4 @@ public final class Mp3Recorder {
         }
     }
 }
+

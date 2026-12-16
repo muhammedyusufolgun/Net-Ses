@@ -75,15 +75,45 @@ jobs:
         run: |
           python3 tests/check_privacy.py
           mkdir -p /tmp/netses-test
-          javac -cp "$ANDROID_HOME/platforms/android-35/android.jar" -d /tmp/netses-test app/src/main/java/com/olgun/netses/AudioEngine.java app/src/main/java/com/olgun/netses/SoundProfiles.java app/src/main/java/com/olgun/netses/SpeechCleaner.java tests/DspTest.java tests/SoundProfilesTest.java app/src/main/java/com/olgun/netses/NeuralCleaner.java app/src/main/java/com/olgun/netses/RecordingQueue.java tests/SpeechCleanerTest.java tests/NeuralCleanerTest.java tests/RecordingQueueTest.java app/src/main/java/com/olgun/netses/VoiceProcessor.java app/src/main/java/com/olgun/netses/MonitorBuffer.java tests/VoiceProcessorTest.java
+          javac -cp "$ANDROID_HOME/platforms/android-35/android.jar" -d /tmp/netses-test app/src/main/java/com/olgun/netses/AudioEngine.java app/src/main/java/com/olgun/netses/SoundProfiles.java app/src/main/java/com/olgun/netses/SpeechCleaner.java tests/DspTest.java tests/SoundProfilesTest.java app/src/main/java/com/olgun/netses/NeuralCleaner.java app/src/main/java/com/olgun/netses/RecordingQueue.java tests/SpeechCleanerTest.java tests/NeuralCleanerTest.java tests/RecordingQueueTest.java app/src/main/java/com/olgun/netses/VoiceProcessor.java app/src/main/java/com/olgun/netses/MonitorBuffer.java tests/VoiceProcessorTest.java app/src/main/java/com/olgun/netses/AdaptiveMask.java app/src/main/java/com/olgun/netses/WavPcm.java tests/AdaptiveMaskTest.java tests/WavPcmTest.java tests/SpeechFixtureTest.java
           java -cp "/tmp/netses-test:$ANDROID_HOME/platforms/android-35/android.jar" com.olgun.netses.DspTest
           java -cp "/tmp/netses-test:$ANDROID_HOME/platforms/android-35/android.jar" com.olgun.netses.SoundProfilesTest
           java -cp "/tmp/netses-test:$ANDROID_HOME/platforms/android-35/android.jar" com.olgun.netses.SpeechCleanerTest
           java -Djava.library.path=/tmp/netses-native -cp /tmp/netses-test com.olgun.netses.NeuralCleanerTest
           java -cp /tmp/netses-test com.olgun.netses.RecordingQueueTest
           java -Djava.library.path=/tmp/netses-native -cp "/tmp/netses-test:$ANDROID_HOME/platforms/android-35/android.jar" com.olgun.netses.VoiceProcessorTest
-      - run: gradle :app:assembleDebug --stacktrace
-      - run: cp app/build/outputs/apk/debug/app-debug.apk Net-Ses.apk
+          java -cp /tmp/netses-test com.olgun.netses.AdaptiveMaskTest
+          java -cp /tmp/netses-test com.olgun.netses.WavPcmTest
+          # Generate a new speech sample in CI; no user recording is uploaded.
+          if ! command -v espeak-ng >/dev/null || ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends espeak-ng ffmpeg
+          fi
+          espeak-ng -v tr -s 150 -w /tmp/netses-fixture.wav "Bugün ses kalitesini ölçüyoruz. Bu konuşma tamamen yapay olarak oluşturulmuştur. Uzak mesafeden gelen kelimeler anlaşılır olmalıdır."
+          ffmpeg -v error -i /tmp/netses-fixture.wav -f s16le -ac 1 -ar 48000 -y /tmp/netses-fixture.pcm
+          java -Djava.library.path=/tmp/netses-native -cp "/tmp/netses-test:$ANDROID_HOME/platforms/android-35/android.jar" com.olgun.netses.SpeechFixtureTest /tmp/netses-fixture.pcm
+      - name: Build APK (optional owner release signing)
+        env:
+          KEYSTORE_B64: ${{ secrets.NETSES_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.NETSES_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.NETSES_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.NETSES_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$KEYSTORE_B64" && -n "$KS_PASS" && -n "$KEY_ALIAS" && -n "$KEY_PASS" ]]; then
+            gradle :app:assembleRelease --stacktrace
+            umask 077
+            keyfile=$(mktemp)
+            trap 'rm -f "$keyfile"' EXIT
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$keyfile"
+            APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+            ZIPALIGN=$(find "$ANDROID_HOME/build-tools" -name zipalign | sort -V | tail -1)
+            "$ZIPALIGN" -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk /tmp/netses-aligned.apk
+            "$APKSIGNER" sign --ks "$keyfile" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KS_PASS --key-pass env:KEY_PASS --out Net-Ses.apk /tmp/netses-aligned.apk
+          else
+            gradle :app:assembleDebug --stacktrace
+            cp app/build/outputs/apk/debug/app-debug.apk Net-Ses.apk
+          fi
       - name: Inspect final APK
         run: |
           python3 -c "import zipfile; z=zipfile.ZipFile('Net-Ses.apk'); assert z.testzip() is None; assert all('lib/'+abi+'/'+lib in z.namelist() for abi in ('arm64-v8a','x86_64') for lib in ('libnetsesmp3.so','libnetsesrnnoise.so')); assert 'assets/licenses/RNNoise.txt' in z.namelist()"

@@ -53,7 +53,7 @@ public final class AudioEngine {
  public synchronized void start(){running=true;if(worker!=null)return;worker=new Thread(this::loop,"NetSesDSP");worker.start();}
  public void stop(){monitor=false;running=false;}
  private void loop(){
- AudioRecord input=null; AudioTrack output=null; VoiceProcessor processor=null;
+ AudioRecord input=null; AudioTrack output=null; VoiceProcessor processor=null; android.media.audiofx.AcousticEchoCanceler aec=null;
  try{
  Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
  int inSize=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
@@ -62,7 +62,11 @@ public final class AudioEngine {
  AudioManager manager=audioManager;if(manager==null)throw new IllegalStateException("Ses yöneticisi hazır değil");
  AudioDeviceInfo mic=phoneMic(manager);if(mic==null)throw new IllegalStateException("Telefon mikrofonu bulunamadı");
  int source="true".equalsIgnoreCase(manager.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED))?MediaRecorder.AudioSource.UNPROCESSED:MediaRecorder.AudioSource.VOICE_RECOGNITION;
- input=new AudioRecord(source,RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(inSize,8192));
+ input=createInput(source,inSize);
+ if(input.getState()!=AudioRecord.STATE_INITIALIZED){input.release();input=createInput(MediaRecorder.AudioSource.MIC,inSize);}
+ if(input.getState()!=AudioRecord.STATE_INITIALIZED)throw new IllegalStateException("Mikrofon başlatılamadı");
+ // Hardware AEC is optional, enabled only for speaker monitoring, never for headphones.
+ try{if(android.media.audiofx.AcousticEchoCanceler.isAvailable())aec=android.media.audiofx.AcousticEchoCanceler.create(input.getAudioSessionId());if(aec!=null)aec.setEnabled(false);}catch(RuntimeException ignored){}
  try{output=createOutput(outSize,true);if(output.getState()!=AudioTrack.STATE_INITIALIZED){output.release();output=null;}}
  catch(IllegalArgumentException|UnsupportedOperationException ignored){}
  if(output==null)output=createOutput(outSize,false);
@@ -92,6 +96,7 @@ public final class AudioEngine {
    output.setPreferredDevice(preferredOutput);
   }
   if(hasHeadset(manager))hadHeadphones=true;
+  if(aec!=null)try{boolean enable=monitor&&!hadHeadphones&&preferredOutput==null;if(aec.getEnabled()!=enable)aec.setEnabled(enable);}catch(RuntimeException ignored){}
  }
  AudioDeviceInfo before=input.getRoutedDevice();
  int n=0;while(n<raw.length&&running){int got=input.read(raw,n,raw.length-n,AudioRecord.READ_BLOCKING);if(got<0)throw new IllegalStateException("Mikrofon: "+got);n+=got;}
@@ -120,7 +125,7 @@ public final class AudioEngine {
    boolean allowed=preferredOutput==null||headphones(actualOutput);
    if(allowed)routingStatus+=headphones(actualOutput)?" • Çıkış: Kulaklık":actualOutput==null?" • Çıkış doğrulanıyor":" • Çıkış: Telefon";
    else routingStatus+=" • Kulaklık çıkışı bekleniyor";
-   if(allowed)monitorLimiter.apply(filtered,monitored,n,outputGain);else{Arrays.fill(monitored,(short)0);monitorLimiter.reset();monitorBuffer.clear();}
+   if(allowed)monitorLimiter.apply(filtered,monitored,n,headphones(actualOutput)?outputGain:Math.min(.65f,outputGain));else{Arrays.fill(monitored,(short)0);monitorLimiter.reset();monitorBuffer.clear();}
    // Monitoring must never delay capture or MP3. If the sink stalls, skip only monitor PCM.
    monitorBuffer.offer(monitored,n);
    final AudioTrack track=output;
@@ -130,8 +135,9 @@ public final class AudioEngine {
  }else if(playing){output.pause();output.flush();playing=false;monitorBuffer.clear();}
  }
  }catch(Exception e){running=false;if(listener!=null)listener.onError(e);}
- finally{if(processor!=null)processor.close();routingStatus="";if(input!=null){try{input.stop();}catch(Exception ignored){}input.release();}if(output!=null){try{output.stop();}catch(Exception ignored){}output.release();}synchronized(this){worker=null;if(running)start();}}
+ finally{if(processor!=null)processor.close();if(aec!=null)try{aec.release();}catch(RuntimeException ignored){}routingStatus="";if(input!=null){try{input.stop();}catch(Exception ignored){}input.release();}if(output!=null){try{output.stop();}catch(Exception ignored){}output.release();}synchronized(this){worker=null;if(running)start();}}
  }
+ private static AudioRecord createInput(int source,int minimum){return new AudioRecord(source,RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(minimum,8192));}
  private static AudioTrack createOutput(int minimum,boolean lowLatency){
   return new AudioTrack.Builder()
    .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
