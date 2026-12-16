@@ -3,6 +3,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      require_release:
+        description: "Require owner release signature; fail if signing secrets are missing"
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
 jobs:
@@ -93,16 +99,31 @@ jobs:
           espeak-ng -v tr -s 150 -w /tmp/netses-fixture.wav "Bugün ses kalitesini ölçüyoruz. Bu konuşma tamamen yapay olarak oluşturulmuştur. Uzak mesafeden gelen kelimeler anlaşılır olmalıdır."
           ffmpeg -v error -i /tmp/netses-fixture.wav -f s16le -ac 1 -ar 48000 -y /tmp/netses-fixture.pcm
           java -Djava.library.path=/tmp/netses-native -cp "/tmp/netses-test:$ANDROID_HOME/platforms/android-35/android.jar" com.olgun.netses.SpeechFixtureTest /tmp/netses-fixture.pcm
+      - name: Verify release signing using a disposable test key
+        run: |
+          set -euo pipefail
+          gradle :app:assembleRelease --stacktrace
+          umask 077
+          tempdir=$(mktemp -d)
+          trap 'rm -rf "$tempdir"' EXIT
+          export SMOKE_PASS=$(openssl rand -hex 24)
+          keytool -genkeypair -keystore "$tempdir/test.p12" -storetype PKCS12 -alias disposable -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Net Ses CI disposable" -storepass:env SMOKE_PASS -keypass:env SMOKE_PASS
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          ZIPALIGN=$(find "$ANDROID_HOME/build-tools" -name zipalign | sort -V | tail -1)
+          "$ZIPALIGN" -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$tempdir/aligned.apk"
+          "$APKSIGNER" sign --ks "$tempdir/test.p12" --ks-key-alias disposable --ks-pass env:SMOKE_PASS --key-pass env:SMOKE_PASS --out "$tempdir/signed.apk" "$tempdir/aligned.apk"
+          "$APKSIGNER" verify --verbose "$tempdir/signed.apk"
+          echo "Disposable-key release build, alignment and APK signature verified (not distributed)"
       - name: Build APK (optional owner release signing)
         env:
           KEYSTORE_B64: ${{ secrets.NETSES_KEYSTORE_B64 }}
           KS_PASS: ${{ secrets.NETSES_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.NETSES_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.NETSES_KEY_PASSWORD }}
+          REQUIRE_RELEASE: ${{ inputs.require_release }}
         run: |
           set -euo pipefail
           if [[ -n "$KEYSTORE_B64" && -n "$KS_PASS" && -n "$KEY_ALIAS" && -n "$KEY_PASS" ]]; then
-            gradle :app:assembleRelease --stacktrace
             umask 077
             keyfile=$(mktemp)
             trap 'rm -f "$keyfile"' EXIT
@@ -111,12 +132,17 @@ jobs:
             ZIPALIGN=$(find "$ANDROID_HOME/build-tools" -name zipalign | sort -V | tail -1)
             "$ZIPALIGN" -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk /tmp/netses-aligned.apk
             "$APKSIGNER" sign --ks "$keyfile" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KS_PASS --key-pass env:KEY_PASS --out Net-Ses.apk /tmp/netses-aligned.apk
+            echo "Owner release signature configured" | tee signing-status.txt
+          elif [[ "$REQUIRE_RELEASE" == "true" || -n "$KEYSTORE_B64" || -n "$KS_PASS" || -n "$KEY_ALIAS" || -n "$KEY_PASS" ]]; then
+            echo "::error::Release signing required or partially configured; all four owner secrets must be set."
+            exit 1
           else
             gradle :app:assembleDebug --stacktrace
             cp app/build/outputs/apk/debug/app-debug.apk Net-Ses.apk
+            echo "Debug signature; owner signing secrets not configured" | tee signing-status.txt
           fi
       - name: Compile physical-device instrumentation package
-        run: gradle :app:assembleDebugAndroidTest --stacktrace
+        run: gradle :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
       - name: Inspect final APK
         run: |
           python3 -c "import zipfile; z=zipfile.ZipFile('Net-Ses.apk'); assert z.testzip() is None; assert all('lib/'+abi+'/'+lib in z.namelist() for abi in ('arm64-v8a','x86_64') for lib in ('libnetsesmp3.so','libnetsesrnnoise.so')); assert 'assets/licenses/RNNoise.txt' in z.namelist()"
@@ -128,11 +154,65 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Net-Ses
-          path: Net-Ses.apk
+          path: |
+            Net-Ses.apk
+            signing-status.txt
 
 
 
       - uses: actions/upload-artifact@v4
         with:
           name: Net-Ses-Device-Test
-          path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            scripts/run-device-test.ps1
+  android17:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Net-Ses-Device-Test
+          path: device-test
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Execute actual Android 17 emulator instrumentation
+        run: |
+          set -euo pipefail
+          if [[ ! -e /dev/kvm ]]; then echo "::error::KVM unavailable; Android 17 runtime test not executed"; exit 1; fi
+          sudo chmod 666 /dev/kvm
+          sdkmanager --list > /tmp/sdk-list
+          IMAGE="system-images;android-37;google_apis;x86_64"
+          if ! grep -Fq "$IMAGE" /tmp/sdk-list; then IMAGE="system-images;android-37;default;x86_64"; fi
+          if ! grep -Fq "$IMAGE" /tmp/sdk-list; then echo "::error::Android 17 x86_64 image unavailable"; exit 1; fi
+          sdkmanager --install "emulator" "$IMAGE"
+          echo no | avdmanager create avd -n netses-api37 -k "$IMAGE" --force
+          "$ANDROID_HOME/emulator/emulator" -avd netses-api37 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -memory 3072 > /tmp/emulator.log 2>&1 &
+          EMU_PID=$!
+          trap 'kill "$EMU_PID" 2>/dev/null || true' EXIT
+          timeout 240 adb wait-for-device
+          for i in $(seq 1 120); do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == "1" ]]; then break; fi
+            sleep 3
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 37
+          adb shell getprop ro.build.version.release
+          adb install "$(find device-test -name app-debug.apk -print -quit)"
+          adb install "$(find device-test -name app-debug-androidTest.apk -print -quit)"
+          adb shell am instrument -w -r com.olgun.netses.test/androidx.test.runner.AndroidJUnitRunner | tee android17-test.txt
+          grep -Eq 'OK \(.*tests?\)' android17-test.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Net-Ses-Android17-Test-Result
+          path: android17-test.txt
+          if-no-files-found: ignore
+

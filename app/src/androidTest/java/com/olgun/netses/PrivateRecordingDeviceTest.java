@@ -11,6 +11,16 @@ import static org.junit.Assert.*;
 /** Device-only test: real Android Keystore and real MediaPlayer decoder, generated tone only. */
 @RunWith(AndroidJUnit4.class)
 public class PrivateRecordingDeviceTest{
+ @Test public void privacyAndNativeAudio()throws Exception{
+  Context c=InstrumentationRegistry.getInstrumentation().getTargetContext();
+  android.content.pm.PackageInfo info=c.getPackageManager().getPackageInfo(c.getPackageName(),android.content.pm.PackageManager.GET_PERMISSIONS);
+  assertNotNull(info.requestedPermissions);
+  assertFalse(java.util.Arrays.asList(info.requestedPermissions).contains("android.permission.INTERNET"));
+  try(NeuralCleaner neural=new NeuralCleaner()){
+   assertTrue("RNNoise Android native library",neural.available());
+   short[] input=new short[512];neural.filter(input,1);assertTrue(neural.available());
+  }
+ }
  @Test public void keystoreAndPlayback()throws Exception{
   Context c=InstrumentationRegistry.getInstrumentation().getTargetContext();
   String filename="Instrumentation-"+java.util.UUID.randomUUID()+".nse";

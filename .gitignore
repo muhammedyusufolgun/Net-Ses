@@ -1,0 +1,12 @@
+# Never commit local signing material or build output.
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.key
+*.pem
+local.properties
+.gradle/
+**/build/
+*.apk
+app/src/main/jniLibs/
