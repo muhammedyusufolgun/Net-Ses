@@ -38,8 +38,9 @@ final class RecordingSession {
     synchronized void begin(Context context) throws java.io.IOException {
         if (recorder != null) return;
         recorder = new Mp3Recorder(context.getApplicationContext());
+        engine.setMonitor(listening);
         engine.start();
-        message = "MP3 kayıt açık";
+        message = listening ? "MP3 kayıt açık • Dinleme açık" : "MP3 kayıt açık";
     }
     synchronized void finish() {
         Mp3Recorder r = recorder;
