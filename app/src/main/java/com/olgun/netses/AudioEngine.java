@@ -16,7 +16,7 @@ public final class AudioEngine {
  public AudioEngine(Listener listener){this.listener=listener;}
  public synchronized void setGain(int band,float gain){if(band<0||band>=6)return;float[] next=gains.clone();next[band]=Math.max(0,Math.min(2,gain));gains=next;}
  public void setMonitor(boolean enabled){monitor=enabled;}
- public synchronized void start(){if(worker!=null)return;running=true;worker=new Thread(this::loop,"NetSesDSP");worker.start();}
+ public synchronized void start(){running=true;if(worker!=null)return;worker=new Thread(this::loop,"NetSesDSP");worker.start();}
  public void stop(){monitor=false;running=false;}
  private void loop(){
  AudioRecord input=null; AudioTrack output=null; android.media.audiofx.AcousticEchoCanceler aec=null; android.media.audiofx.NoiseSuppressor ns=null;
@@ -29,34 +29,39 @@ public final class AudioEngine {
  output=new AudioTrack.Builder().setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).setAudioFormat(new AudioFormat.Builder().setSampleRate(RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()).setBufferSizeInBytes(Math.max(outSize,8192)).setTransferMode(AudioTrack.MODE_STREAM).build();
  output.setVolume(1f); if(android.media.audiofx.AcousticEchoCanceler.isAvailable()){aec=android.media.audiofx.AcousticEchoCanceler.create(input.getAudioSessionId());if(aec!=null)aec.setEnabled(true);} if(android.media.audiofx.NoiseSuppressor.isAvailable()){ns=android.media.audiofx.NoiseSuppressor.create(input.getAudioSessionId());if(ns!=null)ns.setEnabled(true);}
  if(input.getState()!=AudioRecord.STATE_INITIALIZED||output.getState()!=AudioTrack.STATE_INITIALIZED)throw new IllegalStateException("Audio initialization failed");
- short[] raw=new short[512]; double[] history=new double[512], overlap=new double[512]; double hp=0,prev=0,gate=1,limiter=1; double[] notchX=new double[4],notchY=new double[4]; double[] smooth=new double[1024]; Arrays.fill(smooth,1); double envelope=0.02; double[] noise=new double[1024]; boolean first=true; boolean playing=false;
+ short[] raw=new short[512]; double[] history=new double[512], overlap=new double[512]; double hp=0,prev=0,gate=1,limiter=1; double[] notchX=new double[4],notchY=new double[4]; double[] smooth=new double[1024]; Arrays.fill(smooth,1); double envelope=0.02; double[] noise=new double[1024]; boolean first=true; boolean playing=false; int frame=0;
  input.startRecording();if(input.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IllegalStateException("Mikrofon başlatılamadı");
  while(running){
  int n=0;while(n<raw.length&&running){int got=input.read(raw,n,raw.length-n,AudioRecord.READ_BLOCKING);if(got<0)throw new IllegalStateException("Mikrofon: "+got);n+=got;}
  if(n<=0){if(n<0)throw new IllegalStateException("Audio read: "+n);continue;}
- short[] filtered=new short[n];float[][] bands=new float[6][n];float[] g=gains;
+ short[] filtered=new short[n];float[][] bands=null;float[] g=gains;
  int size=1024; double[] re=new double[size],im=new double[size];
- if(n!=512)continue; for(int i=0;i<512;i++){re[i]=history[i];double x=raw[i]/32768.0;double pole=hum?.985:.997;hp=pole*(hp+x-prev);prev=x; x=hp;if(hum){for(int j=0;j<2;j++){double co=Math.cos(2*Math.PI*50*(j+1)/RATE), y=x-2*co*notchX[j*2]+notchX[j*2+1]+1.99*co*notchY[j*2]-.990025*notchY[j*2+1];notchX[j*2+1]=notchX[j*2];notchX[j*2]=x;notchY[j*2+1]=notchY[j*2];notchY[j*2]=y;x=y;}}history[i]=x;re[i+512]=history[i];} for(int i=0;i<size;i++)re[i]*=Math.sin(Math.PI*(i+.5)/size);
+ if(n!=512)continue; for(int i=0;i<512;i++){re[i]=history[i];double x=raw[i]/32768.0;double pole=hum?.985:.997;hp=pole*(hp+x-prev);prev=x; x=hp;if(hum){for(int j=0;j<2;j++){double co=Math.cos(2*Math.PI*50*(j+1)/RATE), y=x-2*co*notchX[j*2]+notchX[j*2+1]+1.99*co*notchY[j*2]-.990025*notchY[j*2+1];notchX[j*2+1]=notchX[j*2];notchX[j*2]=x;notchY[j*2+1]=notchY[j*2];notchY[j*2]=y;x=y;}}history[i]=x;re[i+512]=history[i];} for(int i=0;i<size;i++)re[i]*=WINDOW[i];
  fft(re,im,false); for(int k=0;k<size;k++){double mag=Math.hypot(re[k],im[k]);noise[k]=first?mag*.5:Math.min(mag,noise[k]*1.008+.00002);if(noiseReduction||studio){double factor=Math.max(.12,1-(.3+2*noiseAmount)*noise[k]/Math.max(.00001,mag));smooth[k]=.75*smooth[k]+.25*factor;re[k]*=smooth[k];im[k]*=smooth[k];}if(clarity||studio){double hz=Math.min(k,size-k)*RATE/(double)size;double factor=hz>=1200&&hz<=4200?1+speechAmount:1;re[k]*=factor;im[k]*=factor;}}first=false; for(int k=0;k<size;k++){double hz=Math.min(k,size-k)*RATE/(double)size;double a=1;if(studio||hum){if(hz<75)a=.05;else if(hz<140)a=.65;}if(deesser&&hz>4500)a*=Math.max(.08,Math.min(.65,4500/Math.max(hz,1)*.55));re[k]*=a;im[k]*=a;}
  double[] mixR=new double[size],mixI=new double[size];
- for(int band=0;band<6;band++){
- double[] br=new double[size],bi=new double[size];
- for(int k=0;k<size;k++){double hz=Math.min(k,size-k)*RATE/(double)size;int b=0;while(b<5&&hz>=CUTS[b])b++;if(b==band){br[k]=re[k];bi[k]=im[k];mixR[k]=re[k]*g[b];mixI[k]=im[k]*g[b];}}
- fft(br,bi,true);for(int i=0;i<n;i++)bands[band][i]=(float)br[i];
- }
- fft(mixR,mixI,true); for(int i=0;i<512;i++){double v=mixR[i]*Math.sin(Math.PI*(i+.5)/size)+overlap[i];overlap[i]=mixR[i+512]*Math.sin(Math.PI*(i+512.5)/size);mixR[i]=v;}
+ for(int k=0;k<size;k++){int b=BAND[k];mixR[k]=re[k]*g[b];mixI[k]=im[k]*g[b];}
+ fft(mixR,mixI,true); for(int i=0;i<512;i++){double v=mixR[i]*WINDOW[i]+overlap[i];overlap[i]=mixR[i+512]*WINDOW[i+512];mixR[i]=v;}
  double power=0;for(int i=0;i<n;i++)power+=mixR[i]*mixR[i];double rms=Math.sqrt(power/n);envelope=.85*envelope+.15*rms;
  double boost=(leveling||studio)?Math.min(2,Math.max(.5,.10/Math.max(.035,envelope))):1.0;
- double targetGate=(noiseReduction||studio||deesser)?Math.max(.04,Math.min(1,(rms-.0015)/.008)):1;gate+=(targetGate-gate)*(targetGate>gate?.65:.12);double gain=Math.min(8,sensitivity*outputGain*boost)*gate;double peak=0;for(int i=0;i<n;i++)peak=Math.max(peak,Math.abs(mixR[i]*gain));double target=Math.min(1,.72/Math.max(.00001,peak));limiter=target<limiter?target:Math.min(target,limiter+.025);for(int i=0;i<n;i++)filtered[i]=(short)Math.round(Math.max(-.8,Math.min(.8,mixR[i]*gain*limiter))*32767);
- if(monitor){if(!playing){output.play();playing=true;}int offset=0;while(offset<n&&running){int written=output.write(filtered,offset,n-offset);if(written<=0)throw new IllegalStateException("Ses çıkış hatası: "+written);offset+=written;}}else if(playing){output.pause();output.flush();playing=false;}
- double[] vr=new double[size],vi=new double[size];for(int i=0;i<n;i++)vr[i]=filtered[i]/32768.0;fft(vr,vi,false);for(int band=0;band<6;band++){double[] ar=new double[size],ai=new double[size];for(int k=0;k<size;k++){double hz=Math.min(k,size-k)*RATE/(double)size;int b=0;while(b<5&&hz>=CUTS[b])b++;if(b==band){ar[k]=vr[k];ai[k]=vi[k];}}fft(ar,ai,true);for(int i=0;i<n;i++)bands[band][i]=(float)ar[i];}if(listener!=null)listener.onAudio(filtered,bands);
+ double targetGate=(noiseReduction||studio||deesser)?Math.max(.04,Math.min(1,(rms-.0015)/.008)):1;gate+=(targetGate-gate)*(targetGate>gate?.65:.12);double gain=Math.min(8,sensitivity*boost)*gate;double peak=0;for(int i=0;i<n;i++)peak=Math.max(peak,Math.abs(mixR[i]*gain));double target=Math.min(1,.72/Math.max(.00001,peak));limiter=target<limiter?target:Math.min(target,limiter+.025);for(int i=0;i<n;i++)filtered[i]=(short)Math.round(Math.max(-.8,Math.min(.8,mixR[i]*gain*limiter))*32767);
+ if(monitor){if(!playing){output.play();playing=true;}short[] monitored=new short[n];for(int i=0;i<n;i++)monitored[i]=(short)Math.max(-32767,Math.min(32767,Math.round(filtered[i]*outputGain)));int offset=0;while(offset<n&&running){int written=output.write(monitored,offset,n-offset);if(written<=0)throw new IllegalStateException("Ses çıkış hatası: "+written);offset+=written;}}else if(playing){output.pause();output.flush();playing=false;}
+ if((frame++ & 3)==0){
+ bands=new float[6][n];
+ double[] vr=new double[size],vi=new double[size];for(int i=0;i<n;i++)vr[i]=filtered[i]/32768.0;fft(vr,vi,false);
+ for(int band=0;band<6;band++){double[] ar=new double[size],ai=new double[size];for(int k=0;k<size;k++){if(BAND[k]==band){ar[k]=vr[k];ai[k]=vi[k];}}fft(ar,ai,true);for(int i=0;i<n;i++)bands[band][i]=(float)ar[i];}
  }
- }catch(Exception e){if(listener!=null)listener.onError(e);}
- finally{if(aec!=null)aec.release();if(ns!=null)ns.release();if(input!=null){try{input.stop();}catch(Exception ignored){}input.release();}if(output!=null){try{output.stop();}catch(Exception ignored){}output.release();}synchronized(this){running=false;worker=null;}}
+if(listener!=null)listener.onAudio(filtered,bands);
  }
- private static void fft(double[] r,double[] im,boolean inverse){
+ }catch(Exception e){running=false;if(listener!=null)listener.onError(e);}
+ finally{if(aec!=null)aec.release();if(ns!=null)ns.release();if(input!=null){try{input.stop();}catch(Exception ignored){}input.release();}if(output!=null){try{output.stop();}catch(Exception ignored){}output.release();}synchronized(this){worker=null;if(running)start();}}
+ }
+ private static final int[] BAND=new int[1024];
+ private static final double[] COS=new double[1024], SIN=new double[1024], WINDOW=new double[1024];
+ static { for(int k=0;k<1024;k++){double hz=Math.min(k,1024-k)*RATE/1024.0;int b=0;while(b<5&&hz>=CUTS[b])b++;BAND[k]=b;COS[k]=Math.cos(2*Math.PI*k/1024);SIN[k]=Math.sin(2*Math.PI*k/1024);WINDOW[k]=Math.sin(Math.PI*(k+.5)/1024);} }
+ static void fft(double[] r,double[] im,boolean inverse){
  int n=r.length;for(int i=1,j=0;i<n;i++){int bit=n>>1;for(; (j&bit)!=0;bit>>=1)j^=bit;j^=bit;if(i<j){double t=r[i];r[i]=r[j];r[j]=t;t=im[i];im[i]=im[j];im[j]=t;}}
- for(int len=2;len<=n;len<<=1){double angle=(inverse?2:-2)*Math.PI/len;for(int i=0;i<n;i+=len){for(int j=0;j<len/2;j++){double c=Math.cos(angle*j),s=Math.sin(angle*j);int a=i+j,b=a+len/2;double x=r[b]*c-im[b]*s,y=r[b]*s+im[b]*c;r[b]=r[a]-x;im[b]=im[a]-y;r[a]+=x;im[a]+=y;}}}
+ for(int len=2;len<=n;len<<=1){for(int i=0;i<n;i+=len){for(int j=0;j<len/2;j++){int index=j*1024/len;double c=COS[index],s=inverse?SIN[index]:-SIN[index];int a=i+j,b=a+len/2;double x=r[b]*c-im[b]*s,y=r[b]*s+im[b]*c;r[b]=r[a]-x;im[b]=im[a]-y;r[a]+=x;im[a]+=y;}}}
  if(inverse)for(int i=0;i<n;i++){r[i]/=n;im[i]/=n;}
  }
 }
+
