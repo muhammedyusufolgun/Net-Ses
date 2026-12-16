@@ -68,7 +68,7 @@ public class PrivateRecordingDeviceTest{
     android.widget.LinearLayout row=(android.widget.LinearLayout)other.getParent();
     assertEquals(3,row.getChildCount());assertSame(distant,row.getChildAt(0));assertSame(meeting,row.getChildAt(1));assertSame(other,row.getChildAt(2));
     assertTrue(distant.getWidth()>0);assertTrue(Math.abs(other.getWidth()-meeting.getWidth())<=1);
-    for(android.widget.TextView v:new android.widget.TextView[]{distant,meeting,other}){assertEquals(1,v.getLayout().getLineCount());assertEquals(0,v.getLayout().getEllipsisCount(0));}
+    for(android.widget.TextView v:new android.widget.TextView[]{distant,meeting,other}){assertEquals(1,v.getLayout().getLineCount());assertEquals(0,v.getLayout().getEllipsisCount(0));assertEquals(v.length(),v.getLayout().getLineEnd(0));}
     assertFalse(hasText(a.root,"Şifreli yedek al"));assertFalse(hasText(a.root,"Yedeği aç"));
     if(!other.isSelected())other.performClick();assertTrue(a.session.engine.otherSounds);assertFalse(a.profileButtons[0].isSelected());
     meeting.performClick();assertFalse(a.session.engine.otherSounds);

@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
  }
  void toggle(LinearLayout row,String text,int index){
   TextView t=button(row,text,WHITE,INK,()->{});
-  t.setSingleLine(true);t.setMaxLines(1);
+  t.setSingleLine(false);t.setMaxLines(1);t.setHorizontallyScrolling(false);t.setEllipsize(null);
   t.setPadding(dp(2),dp(5),dp(2),dp(5));
   t.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);
   // Explicit, equal-width buttons; text automatically scales instead of wrapping.
