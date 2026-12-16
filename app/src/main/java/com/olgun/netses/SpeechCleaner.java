@@ -13,7 +13,13 @@ final class SpeechCleaner {
  void reset(){initialized=false;gate=.06;hangover=0;Arrays.fill(average,0);Arrays.fill(noise,0);Arrays.fill(gain,.08);}
  static double clamp(double x,double lo,double hi){return Math.max(lo,Math.min(hi,x));}
  double filter(double[] re,double[] im,double amount,boolean hum,boolean hiss){
+  return filter(re,im,amount,hum,hiss,-1);
+ }
+ double filter(double[] re,double[] im,double amount,boolean hum,boolean hiss,double neuralVoice){
+  boolean neural=neuralVoice>=0;
   double strength=clamp(amount,0,1);
+  // Keep supplementary suppression gentle on neural-cleaned speech to avoid double gating.
+  double speechConfidence=neural?clamp(neuralVoice,0,1):0;
   for(int k=0;k<=HALF;k++)power[k]=re[k]*re[k]+im[k]*im[k];
   if(!initialized){
    for(int k=0;k<=HALF;k++){
@@ -40,6 +46,7 @@ final class SpeechCleaner {
    double snr=Math.max(0,a/Math.max(1e-10,floor)-1.10);
    double minimum=.035+.055*(1-strength);
    double target=Math.max(minimum,snr/(snr+1.4+2.3*strength));
+   if(neural)target=Math.max(target,.25+.65*speechConfidence);
    gain[k]+=(target-gain[k])*(target>gain[k]?.60:.32);
    double shape=1;
    if(hz<80)shape=.035;
@@ -55,6 +62,7 @@ final class SpeechCleaner {
   if(voice>.27)hangover=12;else if(hangover>0)hangover--;
   double targetGate=.035+.965*clamp((voice-.10)/.42,0,1);
   if(hangover>0)targetGate=Math.max(targetGate,.72);
+  if(neural)targetGate=Math.max(targetGate,.15+.85*speechConfidence);
   gate+=(targetGate-gate)*(targetGate>gate?.72:.10);
   return gate;
  }
@@ -71,3 +79,4 @@ final class SpeechCleaner {
   }
  }
 }
+

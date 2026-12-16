@@ -61,14 +61,14 @@ public class MainActivity extends Activity {
   bar.setProgressTintList(ColorStateList.valueOf(BLUE));bar.setThumbTintList(ColorStateList.valueOf(BLUE));bar.setContentDescription(name);
   line.addView(bar,1,new LinearLayout.LayoutParams(0,dp(44),1.2f));group.addView(line);
   bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-   public void onProgressChanged(SeekBar b,int p,boolean user){value.setText(p+"%");apply.accept(p);}
+   public void onProgressChanged(SeekBar b,int p,boolean user){value.setText(p+"%");apply.accept(p);if(user)session.saveSettings(MainActivity.this);}
    public void onStartTrackingTouch(SeekBar b){} public void onStopTrackingTouch(SeekBar b){}
   });return bar;
  }
  @Override public void onCreate(Bundle b){
   super.onCreate(b);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
   getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-  engine=session.engine;engine.attach(this);setVolumeControlStream(AudioManager.STREAM_MUSIC);
+  session.loadSettings(this);engine=session.engine;engine.attach(this);setVolumeControlStream(AudioManager.STREAM_MUSIC);
   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);root=column();root.setBackgroundColor(BG);scroll.addView(root);setContentView(scroll);
   root.setPadding(dp(12),dp(24),dp(12),dp(12));
   root.setOnApplyWindowInsetsListener((v,i)->{
@@ -122,13 +122,13 @@ public class MainActivity extends Activity {
  }
  void refreshUi(){
   Mp3Recorder rec=session.recorder;
-  String record=rec!=null?"■ Kaydı durdur":session.starting?"Başlatılıyor…":"● Kaydet";
+  String record=session.stopping?"Kaydediliyor…":rec!=null?"■ Kaydı durdur":session.starting?"Başlatılıyor…":"● Kaydet";
   if(!record.contentEquals(recordButton.getText())){recordButton.setText(record);recordButton.setBackground(bg(rec!=null?0xff991b1b:RED,0,9));}
   String listen=session.listening?"Dinlemeyi kapat":"Ses Dinle";
   if(!listen.contentEquals(listenButton.getText())){listenButton.setText(listen);listenButton.setBackground(bg(session.listening?0xff0f766e:BLUE,0,9));}
-  String current=session.recorder!=null&&session.listening?"MP3 kayıt açık • Dinleme açık":session.message;
+  String current=session.stopping?"MP3 dosyası tamamlanıyor…":session.recorder!=null&&session.listening?"MP3 kayıt açık • Dinleme açık":session.message;
   if((session.listening||rec!=null)&&!engine.routingStatus.isEmpty())current+="\n"+engine.routingStatus;
-  status.setText(current);
+  status.setText(current);recordButton.setEnabled(!session.stopping);
   recordInfo.setText(rec!=null?"Kayıt süresi: "+fmt((int)Math.min(Integer.MAX_VALUE,rec.samples*1000/48000))+"  •  MP3":session.lastRecording);
   boolean ready=player!=null;boolean canDelete=selectedUri!=null&&session.recorder==null&&!session.starting;deleteButton.setEnabled(canDelete);deleteButton.setAlpha(canDelete?1f:.5f);progress.setEnabled(ready);playButton.setEnabled(ready);stopButton.setEnabled(ready);playButton.setAlpha(ready?1f:.5f);stopButton.setAlpha(ready?1f:.5f);
   if(!ready){progress.setProgress(0);time.setText("00:00 / 00:00");playButton.setText("Oynat");}else try{if(!seeking)progress.setProgress(player.getCurrentPosition());time.setText(fmt(player.getCurrentPosition())+" / "+fmt(player.getDuration()));playButton.setText(player.isPlaying()?"Duraklat":"Oynat");}catch(Exception ignored){}
@@ -159,8 +159,7 @@ public class MainActivity extends Activity {
   int[] v=SoundProfiles.combine(profiles);
   for(int j=0;j<4;j++)filters.get(j).setProgress(v[j]);
   for(int j=0;j<6;j++)controls[j].setProgress(v[j+4]);
-  engine.studio=profiles[5];engine.hum=profiles[6];engine.deesser=profiles[7];
-  engine.leveling=profiles[1]||profiles[2]||profiles[5];
+  session.applyProfileFlags();session.saveSettings(this);
   // Explicit controls keep ongoing monitoring and recording intact when profiles change.
   if(enabled&&!session.listening&&permission())startListening();
   refreshUi();
@@ -174,6 +173,7 @@ public class MainActivity extends Activity {
  void finishRecording(){if(session.service!=null)session.service.end();}
  Runnable refresh;
  @Override protected void onStart(){super.onStart();if(refresh!=null)handler.post(refresh);}
- @Override protected void onStop(){handler.removeCallbacksAndMessages(null);super.onStop();session.monitor(false);if(player!=null)player.pause();if(session.recorder==null&&!session.starting&&session.message.startsWith("Dinleme açık"))session.message="Dinleme kapalı";}
+ @Override protected void onStop(){handler.removeCallbacksAndMessages(null);super.onStop();session.saveSettings(this);session.monitor(false);if(player!=null)player.pause();if(session.recorder==null&&!session.starting&&session.message.startsWith("Dinleme açık"))session.message="Dinleme kapalı";}
  @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);if(player!=null)player.release();super.onDestroy();}
 }
+

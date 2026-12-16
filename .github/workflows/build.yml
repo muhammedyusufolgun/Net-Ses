@@ -41,19 +41,47 @@ jobs:
             mkdir -p "app/src/main/jniLibs/$abi"
             "$CC" -shared -fPIC -Wl,-z,max-page-size=16384 -I/tmp/lame-3.100/include app/src/main/cpp/encoder.c "/tmp/lame-$abi/libmp3lame/.libs/libmp3lame.a" -lm -o "app/src/main/jniLibs/$abi/libnetsesmp3.so"
           done
+      - name: Build offline RNNoise model (pinned release)
+        run: |
+          curl -fL --retry 3 https://github.com/xiph/rnnoise/releases/download/v0.2/rnnoise-0.2.tar.gz -o /tmp/rnnoise.tar.gz
+          echo "90fce4b00b9ff24c08dbfe31b82ffd43bae383d85c5535676d28b0a2b11c0d37  /tmp/rnnoise.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/rnnoise.tar.gz -C /tmp
+          mkdir -p app/src/main/assets/licenses /tmp/rnnoise-host /tmp/netses-native
+          cp /tmp/rnnoise-0.2/COPYING app/src/main/assets/licenses/RNNoise.txt
+          cd /tmp/rnnoise-host
+          CFLAGS="-O2 -fPIC" /tmp/rnnoise-0.2/configure --disable-shared --enable-static --disable-examples --disable-x86-rtcd
+          make -j2
+          cd "$GITHUB_WORKSPACE"
+          gcc -shared -fPIC -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -I/tmp/rnnoise-0.2/include app/src/main/cpp/denoise.c /tmp/rnnoise-host/.libs/librnnoise.a -lm -o /tmp/netses-native/libnetsesrnnoise.so
+          TOOL="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          for abi in arm64-v8a x86_64; do
+            case "$abi" in
+              arm64-v8a) target=aarch64-linux-android ;;
+              x86_64) target=x86_64-linux-android ;;
+            esac
+            export CC="$TOOL/${target}29-clang" AR="$TOOL/llvm-ar" RANLIB="$TOOL/llvm-ranlib" CFLAGS="-O2 -fPIC"
+            mkdir -p "/tmp/rnnoise-$abi"
+            cd "/tmp/rnnoise-$abi"
+            /tmp/rnnoise-0.2/configure --host="$target" --disable-shared --enable-static --disable-examples --disable-x86-rtcd
+            make -j2
+            cd "$GITHUB_WORKSPACE"
+            "$CC" -shared -fPIC -Wl,-z,max-page-size=16384 -I/tmp/rnnoise-0.2/include app/src/main/cpp/denoise.c "/tmp/rnnoise-$abi/.libs/librnnoise.a" -lm -o "app/src/main/jniLibs/$abi/libnetsesrnnoise.so"
+          done
       - name: Privacy and DSP tests
         run: |
           python3 tests/check_privacy.py
           mkdir -p /tmp/netses-test
-          javac -cp "$ANDROID_HOME/platforms/android-35/android.jar" -d /tmp/netses-test app/src/main/java/com/olgun/netses/AudioEngine.java app/src/main/java/com/olgun/netses/SoundProfiles.java app/src/main/java/com/olgun/netses/SpeechCleaner.java tests/DspTest.java tests/SoundProfilesTest.java tests/SpeechCleanerTest.java
+          javac -cp "$ANDROID_HOME/platforms/android-35/android.jar" -d /tmp/netses-test app/src/main/java/com/olgun/netses/AudioEngine.java app/src/main/java/com/olgun/netses/SoundProfiles.java app/src/main/java/com/olgun/netses/SpeechCleaner.java tests/DspTest.java tests/SoundProfilesTest.java app/src/main/java/com/olgun/netses/NeuralCleaner.java app/src/main/java/com/olgun/netses/RecordingQueue.java tests/SpeechCleanerTest.java tests/NeuralCleanerTest.java tests/RecordingQueueTest.java
           java -cp "/tmp/netses-test:$ANDROID_HOME/platforms/android-35/android.jar" com.olgun.netses.DspTest
           java -cp "/tmp/netses-test:$ANDROID_HOME/platforms/android-35/android.jar" com.olgun.netses.SoundProfilesTest
           java -cp "/tmp/netses-test:$ANDROID_HOME/platforms/android-35/android.jar" com.olgun.netses.SpeechCleanerTest
+          java -Djava.library.path=/tmp/netses-native -cp /tmp/netses-test com.olgun.netses.NeuralCleanerTest
+          java -cp /tmp/netses-test com.olgun.netses.RecordingQueueTest
       - run: gradle :app:assembleDebug --stacktrace
       - run: cp app/build/outputs/apk/debug/app-debug.apk Net-Ses.apk
       - name: Inspect final APK
         run: |
-          python3 -c "import zipfile; z=zipfile.ZipFile('Net-Ses.apk'); assert z.testzip() is None; assert all('lib/'+abi+'/libnetsesmp3.so' in z.namelist() for abi in ('arm64-v8a','x86_64'))"
+          python3 -c "import zipfile; z=zipfile.ZipFile('Net-Ses.apk'); assert z.testzip() is None; assert all('lib/'+abi+'/'+lib in z.namelist() for abi in ('arm64-v8a','x86_64') for lib in ('libnetsesmp3.so','libnetsesrnnoise.so')); assert 'assets/licenses/RNNoise.txt' in z.namelist()"
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
           "$APKSIGNER" verify --verbose --print-certs Net-Ses.apk
           AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)
@@ -63,4 +91,5 @@ jobs:
         with:
           name: Net-Ses
           path: Net-Ses.apk
+
 

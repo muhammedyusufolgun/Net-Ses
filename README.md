@@ -1,4 +1,4 @@
-# Net Ses 1.1
+# Net Ses 2.0 Professional
 Çevrimdışı MP3 kaydı ve canlı ses filtreleme. Android 10+; ARM64 ve x86_64.
 Kayıtlar önceki sürümle aynı konumda, Download/Net Ses Kayıt klasöründedir.
 Mikrofon izni gerekir; arka plan kaydı için görünür sistem bildirimi ve mikrofon ön plan servisi kullanılır. Uygulama açılmadan mikrofon otomatik başlatılmaz.
@@ -6,3 +6,11 @@ Mikrofon izni gerekir; arka plan kaydı için görünür sistem bildirimi ve mik
 Kesinti halinde yazılmış MP3 kareleri yeniden açılışta kurtarılmaya çalışılır. Son saniyeler kaybolabilir. Zorla durdurma, mikrofonun başka uygulama tarafından kullanılması veya cihaz kapanması kaydı durdurabilir.
 CI: gizlilik manifesti, FFT sayısal testi, APK arşivi, imza ve izin kontrolü. Derleme Debug imzalıdır; kalıcı dağıtım için kullanıcıya ait release keystore gerekir.
 Fiziksel Android 17 cihazında kayıt, kilit ekranı, filtre, oynatma ve kesinti kurtarma testleri ayrıca yapılmalıdır.
+
+
+## 2.0 Professional
+- RNNoise 0.2 (Xiph, BSD-2-Clause) pretrained model: 48 kHz 10 ms frames, fully on-device; compiled model included in both native ABIs. Source archive fixed by SHA-256. No downloads or network permission at runtime. See https://github.com/xiph/rnnoise/releases/tag/v0.2 and the packaged license. If native loading is unavailable, adaptive DSP remains active and status displays fallback.
+- Adaptive spectral suppression is speech-probability guided after the neural stage; hum and hiss filters, additive sound profiles, EQ and peak limiter retained. Neural and FFT buffering plus Android routing add latency; output uses low-latency mode where supported and nonblocking writes. Bluetooth delay is hardware-dependent.
+- Dedicated bounded MP3 writer (256 × 512 PCM samples, about 2.73 s): writes and syncs away from capture, drains on stop, reports overflow instead of silently dropping recording frames. Monitor frames can be skipped if playback back-pressures. Existing pending-file recovery remains.
+- Sound profiles and all ten sliders stored locally in private preferences, without automatic microphone activation at launch.
+- CI additionally runs actual RNNoise native inference on synthetic noise, verifies PCM queue ordering/drain/overflow, builds native Android targets and checks their APK presence. Real speech quality, routing, latency, screen-lock recovery and Android 17 behavior still require hardware testing.

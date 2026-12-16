@@ -9,22 +9,16 @@ final class RecordingSession {
     private static final RecordingSession INSTANCE = new RecordingSession();
     static RecordingSession get() { return INSTANCE; }
     volatile Mp3Recorder recorder;
+    private volatile RecordingQueue queue;
     volatile String message = "Dinleme kapalı";
     volatile String lastRecording = "Kayıt yok";
-    volatile boolean listening, starting;
+    volatile boolean listening, starting, stopping;
     final boolean[] profiles = new boolean[8];
     private final Handler main = new Handler(Looper.getMainLooper());
-    AudioEngine engine = new AudioEngine(new AudioEngine.Listener() {
+    final AudioEngine engine = new AudioEngine(new AudioEngine.Listener() {
         public void onAudio(short[] a) {
-            synchronized (RecordingSession.this) {
-                if (recorder != null) {
-                    try { recorder.write(a); }
-                    catch (Exception e) {
-                        message = "MP3 yazma hatası: " + e.getMessage();
-                        main.post(() -> { if (service != null) service.end(); message = "MP3 yazma hatası: " + e.getMessage(); });
-                    }
-                }
-            }
+            RecordingQueue q=queue;
+            if(q!=null)q.offer(a);
         }
         public void onError(Exception e) {
             main.post(() -> {
@@ -35,32 +29,70 @@ final class RecordingSession {
         }
     });
     RecordingService service;
-    synchronized void begin(Context context) throws java.io.IOException {
+    void begin(Context context) throws java.io.IOException {
         if (recorder != null) return;
         engine.attach(context);
-        recorder = new Mp3Recorder(context.getApplicationContext());
+        Mp3Recorder r=new Mp3Recorder(context.getApplicationContext());
+        recorder=r;
+        RecordingQueue q=new RecordingQueue(256,512,new RecordingQueue.Sink(){
+            public void write(short[] pcm)throws Exception{r.write(pcm);}
+            public void close()throws Exception{r.close();}
+        },error->main.post(()->completed(r,error)));
+        queue=q;q.start();
         engine.setMonitor(listening);
         engine.start();
         message = listening ? "MP3 kayıt açık • Dinleme açık" : "MP3 kayıt açık";
     }
-    synchronized void finish() {
-        Mp3Recorder r = recorder;
-        recorder = null;
-        if (r != null) {
-            try {
-                r.close();
-                message = "MP3 kaydedildi: Download/Net Ses Kayıt";
-                lastRecording = r.name;
-            } catch (Exception e) {
-                message = "Kayıt hatası: " + e.getMessage();
-            }
-        }
-        if (!listening) engine.stop();
+    private void completed(Mp3Recorder r,Exception error){
+        if(recorder!=r)return;
+        queue=null;recorder=null;stopping=false;
+        if(error==null){
+            message="MP3 kaydedildi: Download/Net Ses Kayıt";
+            lastRecording=r.name;
+        }else message="Kayıt kesildi: "+error.getMessage();
+        if(!listening)engine.stop();
+        if(service!=null)service.completed();
+    }
+    void finish() {
+        RecordingQueue q=queue;
+        if(q!=null){stopping=true;q.finish();}
+        if(!listening)engine.stop();
     }
     void monitor(boolean enabled) {
         listening = enabled;
         engine.setMonitor(enabled);
         if (enabled) engine.start();
         else if (recorder == null && !starting) engine.stop();
+    }
+    private boolean settingsLoaded;
+    void loadSettings(Context context){
+        if(settingsLoaded)return;
+        settingsLoaded=true;
+        android.content.SharedPreferences p=context.getSharedPreferences("sound_settings_v2",Context.MODE_PRIVATE);
+        int bits=p.getInt("profiles",0);
+        for(int i=0;i<profiles.length;i++)profiles[i]=(bits&(1<<i))!=0;
+        engine.sensitivity=read(p,"mic",100,300)/100f;
+        engine.outputGain=read(p,"output",150,500)/100f;
+        engine.noiseAmount=read(p,"noise",65,100)/100f;engine.noiseReduction=engine.noiseAmount>0;
+        engine.speechAmount=read(p,"speech",50,200)/100f;engine.clarity=engine.speechAmount>0;
+        for(int i=0;i<6;i++)engine.setGain(i,read(p,"eq"+i,100,200)/100f);
+        applyProfileFlags();
+    }
+    private static int read(android.content.SharedPreferences p,String key,int def,int max){
+        return Math.max(0,Math.min(max,p.getInt(key,def)));
+    }
+    void applyProfileFlags(){
+        engine.studio=profiles[5];engine.hum=profiles[6];engine.deesser=profiles[7];
+        engine.leveling=profiles[1]||profiles[2]||profiles[5];
+    }
+    void saveSettings(Context context){
+        int bits=0;for(int i=0;i<profiles.length;i++)if(profiles[i])bits|=1<<i;
+        android.content.SharedPreferences.Editor e=context.getSharedPreferences("sound_settings_v2",Context.MODE_PRIVATE).edit()
+          .putInt("profiles",bits).putInt("mic",Math.round(engine.sensitivity*100))
+          .putInt("output",Math.round(engine.outputGain*100))
+          .putInt("noise",engine.noiseReduction?Math.round(engine.noiseAmount*100):0)
+          .putInt("speech",engine.clarity?Math.round(engine.speechAmount*100):0);
+        for(int i=0;i<6;i++)e.putInt("eq"+i,Math.round(engine.getGain(i)*100));
+        e.apply();
     }
 }

@@ -44,6 +44,10 @@ public final class RecordingService extends Service {
     void end() {
         session.starting = false;
         session.finish();
+        if(session.recorder!=null)return;
+        completed();
+    }
+    void completed(){
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         session.service = null;
         stopForeground(STOP_FOREGROUND_REMOVE);
@@ -58,3 +62,4 @@ public final class RecordingService extends Service {
         super.onDestroy();
     }
 }
+
