@@ -10,7 +10,7 @@ public final class AudioEngine {
  public static final int RATE=48000;
  public static final float[] CUTS={100,300,1000,3000,7000};
  private volatile float[] gains={1,1,1,1,1,1};
- public volatile boolean noiseReduction=true, clarity=true, leveling=false, studio=false, hum=false, deesser=false;
+ public volatile boolean noiseReduction=true, clarity=true, leveling=false, studio=false, hum=false, deesser=false, otherSounds=false;
  public volatile float sensitivity=1f, outputGain=1.5f, noiseAmount=.65f, speechAmount=.5f;
  private volatile boolean running=false, monitor=false;
  private Thread worker;
@@ -110,9 +110,9 @@ public final class AudioEngine {
   continue;
  }
  if(invalidMicSince!=0){processor.reset();monitorLimiter.reset();monitorBuffer.clear();invalidMicSince=0;}
- routingStatus="Giriş: Telefon mikrofonu" + (processor.neuralAvailable()?" • Yerel AI":" • DSP yedek modu");
+ routingStatus="Giriş: Telefon mikrofonu" + (processor.neuralAvailable()?" • Yerel AI":" • DSP yedek modu")+(otherSounds?(processor.neuralAvailable()?" • Diğer sesler":" • Diğer ses: doğal geçiş"):"");
  if(n!=512)continue;
- processor.process(raw,filtered,gains,sensitivity,noiseReduction?noiseAmount:0,clarity?speechAmount:0,leveling,hum,deesser,studio);
+ processor.process(raw,filtered,gains,sensitivity,noiseReduction?noiseAmount:0,clarity?speechAmount:0,leveling,hum,deesser,studio,otherSounds);
  if(listener!=null)listener.onAudio(filtered);
  if(monitor){
   // Never select a Bluetooth call (SCO) microphone. Media playback handles A2DP/LE/wired.

@@ -14,7 +14,7 @@ final class RecordingSession {
     volatile String message = "Dinleme kapalı";
     volatile String lastRecording = "Kayıt yok";
     volatile boolean listening, starting, stopping, wav, encrypted, recovering, backupBusy;
-    final boolean[] profiles = new boolean[8];
+    final boolean[] profiles = new boolean[SoundProfiles.COUNT];
     private final Handler main = new Handler(Looper.getMainLooper());
     final AudioEngine engine = new AudioEngine(new AudioEngine.Listener() {
         public void onAudio(short[] a) {
@@ -91,8 +91,9 @@ final class RecordingSession {
         return Math.max(0,Math.min(max,p.getInt(key,def)));
     }
     void applyProfileFlags(){
-        engine.studio=profiles[5];engine.hum=profiles[6];engine.deesser=profiles[7];
-        engine.leveling=profiles[1]||profiles[2]||profiles[5];
+        engine.otherSounds=profiles[SoundProfiles.OTHER];
+        engine.studio=!engine.otherSounds&&profiles[5];engine.hum=profiles[6];engine.deesser=profiles[7];
+        engine.leveling=!engine.otherSounds&&(profiles[1]||profiles[2]||profiles[5]);
     }
     void saveSettings(Context context){
         int bits=0;for(int i=0;i<profiles.length;i++)if(profiles[i])bits|=1<<i;

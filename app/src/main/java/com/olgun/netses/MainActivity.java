@@ -18,11 +18,12 @@ public class MainActivity extends Activity {
    BLUE=0xff0369a1, BLUE_LIGHT=0xffe0f2fe, BORDER=0xffdbe3ed, RED=0xffb91c1c;
  final String[] names={"Uğultu / Bas","Alt sesler","Konuşma alt","Konuşma netlik","Ses ayrıntısı","Yüksek tiz"};
  final SeekBar[] controls=new SeekBar[6];
+ final TextView[] profileButtons=new TextView[SoundProfiles.COUNT];
  final RecordingSession session=RecordingSession.get();
  final ArrayList<SeekBar> filters=new ArrayList<>();
  final Handler handler=new Handler(Looper.getMainLooper());
  AudioEngine engine; LinearLayout root; MediaPlayer player; SeekBar progress;
- TextView status, recordButton, recordInfo, listenButton, time, playButton, stopButton, deleteButton, selectedFile,formatButton;
+ TextView status, recordButton, recordInfo, listenButton, time, playButton, stopButton, deleteButton, selectedFile,formatButton,recordsTitle;
  android.net.Uri selectedUri; java.io.File selectedPrivate; MediaDataSource privateSource; String selectedName;
  boolean pendingRecord, seeking;
  java.io.File pendingBackup;
@@ -50,9 +51,16 @@ public class MainActivity extends Activity {
   t.setOnClickListener(v->{v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);action.run();});
   return t;
  }
- void toggle(LinearLayout row,String text,boolean active,Runnable on,Runnable off){
-  TextView t=button(row,text,WHITE,INK,()->{});t.setTextSize(13);t.setSelected(active);toggleStyle(t);
-  t.setOnClickListener(v->{t.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);t.setSelected(!t.isSelected());toggleStyle(t);if(t.isSelected())on.run();else off.run();});
+ void toggle(LinearLayout row,String text,int index){
+  TextView t=button(row,text,WHITE,INK,()->{});
+  t.setSingleLine(true);t.setMaxLines(1);
+  t.setPadding(dp(2),dp(5),dp(2),dp(5));
+  t.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+  // Explicit, equal-width buttons; text automatically scales instead of wrapping.
+  LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)t.getLayoutParams();
+  lp.height=dp(48);t.setLayoutParams(lp);
+  t.setSelected(profiles[index]);toggleStyle(t);profileButtons[index]=t;
+  t.setOnClickListener(v->{v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);profile(index,!profiles[index]);});
  }
  void toggleStyle(TextView t){t.setBackground(bg(t.isSelected()?BLUE:WHITE,t.isSelected()?0:BORDER,9));t.setTextColor(t.isSelected()?WHITE:INK);}
  SeekBar slider(LinearLayout group,String name,int initial,int max,java.util.function.IntConsumer apply){
@@ -95,11 +103,11 @@ public class MainActivity extends Activity {
   formatButton.setMinHeight(dp(38));
   LinearLayout presetCard=card();presetCard.addView(heading("Ses profilleri"));space(presetCard,4);
   LinearLayout r1=row(),r2=row(),r3=row(),r4=row();presetCard.addView(r1);presetCard.addView(r2);presetCard.addView(r3);presetCard.addView(r4);
-  toggle(r1,"Studio HD",profiles[5],()->profile(5,true),()->profile(5,false));
-  toggle(r1,"İnsan Sesi",profiles[0],()->profile(0,true),()->profile(0,false));
-  toggle(r2,"Uzak Ses",profiles[1],()->profile(1,true),()->profile(1,false));toggle(r2,"Toplantı",profiles[2],()->profile(2,true),()->profile(2,false));
-  toggle(r3,"Gürültülü Ortam",profiles[3],()->profile(3,true),()->profile(3,false));toggle(r3,"Doğal Ses",profiles[4],()->profile(4,true),()->profile(4,false));
-  toggle(r4,"Uğultu Sil",profiles[6],()->profile(6,true),()->profile(6,false));toggle(r4,"Hışırtı Sil",profiles[7],()->profile(7,true),()->profile(7,false));
+  toggle(r1,"Studio HD",5);
+  toggle(r1,"İnsan Sesi",0);
+  toggle(r2,"Uzak Ses",1);toggle(r2,"Toplantı",2);toggle(r2,"Diğer Ses",SoundProfiles.OTHER);
+  toggle(r3,"Gürültülü Ortam",3);toggle(r3,"Doğal Ses",4);
+  toggle(r4,"Uğultu Sil",6);toggle(r4,"Hışırtı Sil",7);
   LinearLayout settings=card();settings.addView(heading("Ses ayarları"));space(settings,6);
   filters.add(slider(settings,"Mikrofon hassasiyeti",Math.round(engine.sensitivity*100),300,v->engine.sensitivity=v/100f));
   filters.add(slider(settings,"Kulaklık ses gücü",Math.round(engine.outputGain*100),500,v->engine.outputGain=v/100f));
@@ -107,7 +115,9 @@ public class MainActivity extends Activity {
   filters.add(slider(settings,"Konuşma netliği",engine.clarity?Math.round(engine.speechAmount*100):0,200,v->{engine.speechAmount=v/100f;engine.clarity=v>0;}));
   space(settings,6);settings.addView(heading("6 bant ekolayzır"));
   for(int j=0;j<6;j++){final int k=j;controls[j]=slider(settings,names[j],Math.round(engine.getGain(j)*100),200,v->engine.setGain(k,v/100f));}
-  LinearLayout playback=card();playback.addView(heading("Kayıtlar"));
+  LinearLayout playback=card();
+  recordsTitle=heading("Kayıtlar");recordsTitle.setContentDescription("Kayıtlar, açık kaydı kapat");
+  recordsTitle.setMinHeight(dp(36));recordsTitle.setOnClickListener(v->closeSelectedRecording());playback.addView(recordsTitle);
   selectedFile=label("Kayıt seçilmedi",12,MUTED);selectedFile.setMaxLines(2);playback.addView(selectedFile);space(playback,4);
   progress=new SeekBar(this);progress.setMax(1);progress.setProgressTintList(ColorStateList.valueOf(BLUE));progress.setThumbTintList(ColorStateList.valueOf(BLUE));progress.setEnabled(false);progress.setContentDescription("Oynatma konumu");playback.addView(progress,new LinearLayout.LayoutParams(-1,dp(32)));
   progress.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
@@ -120,9 +130,6 @@ public class MainActivity extends Activity {
   stopButton=button(playRow,"Durdur",WHITE,INK,()->{if(player!=null)try{player.pause();player.seekTo(0);session.message="Oynatma durduruldu";}catch(Exception ignored){}refreshUi();});stopButton.setTextSize(12);
   playButton=button(playRow,"Oynat",BLUE_LIGHT,BLUE,()->{if(session.recorder!=null||session.starting){session.message="Önce kaydı durdurun";return;}if(player!=null)try{session.monitor(false);if(player.isPlaying()){player.pause();session.message="Oynatma duraklatıldı";}else{player.start();session.message="Kayıt oynatılıyor";}}catch(Exception e){session.message="Oynatma hatası";}refreshUi();});playButton.setTextSize(12);
   deleteButton=button(playRow,"Sil",WHITE,RED,()->deleteSelected());deleteButton.setTextSize(12);
-    LinearLayout backupRow=row();playback.addView(backupRow);
-  button(backupRow,"Şifreli yedek al",WHITE,BLUE,()->chooseBackup(true));
-  button(backupRow,"Yedeği aç",WHITE,BLUE,()->chooseBackup(false));
   TextView sign=label("Muhammed Yusuf OLGUN",12,MUTED);sign.setGravity(Gravity.CENTER);root.addView(sign,new LinearLayout.LayoutParams(-1,dp(36)));
   refresh=new Runnable(){public void run(){refreshUi();handler.postDelayed(this,250);}};refreshUi();
   if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED&&!getPreferences(0).getBoolean("notificationAsked",false)){
@@ -190,6 +197,12 @@ public class MainActivity extends Activity {
    },"NetSesBackup").start();
   });
  }
+ void closeSelectedRecording(){
+  if(player==null&&selectedUri==null&&selectedPrivate==null&&selectedName==null)return;
+  releasePlayer();selectedUri=null;selectedPrivate=null;selectedName=null;seeking=false;
+  selectedFile.setText("Kayıt seçilmedi");progress.setMax(1);progress.setProgress(0);
+  session.message="Açık kayıt kapatıldı";refreshUi();
+ }
  void releasePlayer(){
   if(player!=null){player.release();player=null;}
   if(privateSource!=null){try{privateSource.close();}catch(Exception ignored){}privateSource=null;}
@@ -241,7 +254,8 @@ public class MainActivity extends Activity {
   }).show();
  } final boolean[] profiles=session.profiles;
  void profile(int i,boolean enabled){
-  profiles[i]=enabled;
+  SoundProfiles.select(profiles,i,enabled);
+  for(int k=0;k<profileButtons.length;k++)if(profileButtons[k]!=null){profileButtons[k].setSelected(profiles[k]);toggleStyle(profileButtons[k]);}
   int[] v=SoundProfiles.combine(profiles);
   for(int j=0;j<4;j++)filters.get(j).setProgress(v[j]);
   for(int j=0;j<6;j++)controls[j].setProgress(v[j+4]);

@@ -39,6 +39,9 @@ public final class VoiceProcessorTest {
     if(frame>=8)for(int i=0;i<512;i++)if(Math.abs(output[i]-all[frame*512+i-NeuralCleaner.DELAY-512])>3)throw new AssertionError("Natural-mode waveform");
    }
   }
+  if(VoiceProcessor.otherGain(0,1)!=1||VoiceProcessor.otherGain(1,0)!=1||
+     VoiceProcessor.otherGain(1,1)>.25||VoiceProcessor.otherGain(.8,.7)>=VoiceProcessor.otherGain(.1,.7))
+   throw new AssertionError("Complementary speech mask");
   MonitorBuffer b=new MonitorBuffer(8);short[] a={1,2,3,4},z={5,6,7,8};b.offer(a,4);
   java.util.ArrayList<Short> got=new java.util.ArrayList<>();
   b.drain((pcm,o,n)->{got.add(pcm[o]);return 1;});

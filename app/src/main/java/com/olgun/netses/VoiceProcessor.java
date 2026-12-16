@@ -13,7 +13,7 @@ final class VoiceProcessor implements AutoCloseable {
  private final double[] neuralHistory=new double[HOP], nr=new double[SIZE], ni=new double[SIZE], neuralGain=new double[SIZE/2+1];
  private boolean maskReady;
  private final double[] dryRe=new double[SIZE],dryIm=new double[SIZE],dryHistory=new double[HOP],noisePower=new double[SIZE/2+1];
- private double speechConfidence=0,noiseMix=0,levelMix=0;
+ private double speechConfidence=0,noiseMix=0,levelMix=0,otherMix=0;
 
  private final double[] smoothEq={1,1,1,1,1,1}, notchX=new double[8],notchY=new double[8];
  private static final double[] WINDOW=new double[SIZE], HZ=new double[SIZE], PRESENCE=new double[SIZE], EQ_FRACTION=new double[SIZE];
@@ -28,10 +28,21 @@ final class VoiceProcessor implements AutoCloseable {
  private double hp,prev,humMix,hissMix,clarityMix,manualGain=1, gain=1, limiter=1, voicedRms=.035;
  boolean neuralAvailable(){return neural.available();}
  void reset(){
-  neural.reset();cleaner.reset();adaptive.reset();maskReady=false;Arrays.fill(neuralHistory,0);Arrays.fill(neuralGain,1);Arrays.fill(dryHistory,0);Arrays.fill(noisePower,0);speechConfidence=noiseMix=levelMix=0;Arrays.fill(history,0);Arrays.fill(overlap,0);Arrays.fill(notchX,0);Arrays.fill(notchY,0);
+  neural.reset();cleaner.reset();adaptive.reset();maskReady=false;Arrays.fill(neuralHistory,0);Arrays.fill(neuralGain,1);Arrays.fill(dryHistory,0);Arrays.fill(noisePower,0);speechConfidence=noiseMix=levelMix=otherMix=0;Arrays.fill(history,0);Arrays.fill(overlap,0);Arrays.fill(notchX,0);Arrays.fill(notchY,0);
   hp=prev=humMix=hissMix=clarityMix=0;manualGain=limiter=1;gain=1;voicedRms=.035;Arrays.fill(smoothEq,1);
  }
  void process(short[] raw,short[] out,float[] eq,double sensitivity,double noise,double clarity,boolean leveling,boolean hum,boolean hiss,boolean studio){
+  process(raw,out,eq,sensitivity,noise,clarity,leveling,hum,hiss,studio,false);
+ }
+ /** Complementary soft mask for environmental audio. Never claim complete source separation. */
+ static double otherGain(double confidence,double ratio){
+  double evidence=SpeechCleaner.clamp(confidence,0,1)*SpeechCleaner.clamp(ratio,0,1);
+  return Math.max(.22,1-.78*evidence);
+ }
+ void process(short[] raw,short[] out,float[] eq,double sensitivity,double noise,double clarity,boolean leveling,boolean hum,boolean hiss,boolean studio,boolean other){
+  otherMix+=((other?1:0)-otherMix)*.18;
+  if(Math.abs(otherMix-(other?1:0))<.001)otherMix=other?1:0;
+  if(other){noise=0;clarity=0;leveling=false;studio=false;}
   double strength=SpeechCleaner.clamp(noise,0,1);
   // Studio and selected profiles raise denoising gently; never remove the entire direct signal.
   if(studio&&strength>0)strength=Math.max(.55,strength);
@@ -63,7 +74,7 @@ final class VoiceProcessor implements AutoCloseable {
   // Estimate a soft spectral mask from the original and model output at the same time.
   // The separate dry spectrum avoids a biased ratio at the hum/high-pass frequencies.
   if(!neuralAvailable())cleaner.softFilter(re,im,noiseMix);
-  else if(noiseMix>0 || !maskReady){
+  else if(noiseMix>0 || otherMix>0 || !maskReady){
    AudioEngine.fft(nr,ni,false);AudioEngine.fft(dryRe,dryIm,false);
    double vad=SpeechCleaner.clamp(neural.speechProbability(),0,1);
    speechConfidence+=(vad-speechConfidence)*(vad>speechConfidence?.45:.08);
@@ -81,13 +92,13 @@ final class VoiceProcessor implements AutoCloseable {
     double wiener=Math.sqrt(snr/(1+snr));
     double floor=.10+.22*speechConfidence;
     double estimate=Math.max(floor,Math.max(ratio, .65*wiener*speechConfidence));
-    double target=1-noiseMix*(1-estimate);
+    double target=(1-noiseMix*(1-estimate))*(1-otherMix*(1-otherGain(speechConfidence,ratio)));
     if(!maskReady)neuralGain[k]=1;
     // Restore speech onsets quickly; reduce noise more slowly, never hard gate.
     neuralGain[k]+=(target-neuralGain[k])*(target<neuralGain[k]?.20:.55);
    }
    for(int k=0;k<=SIZE/2;k++){
-    double ng=noiseMix==0?1:neuralGain[k];re[k]*=ng;im[k]*=ng;
+    double ng=noiseMix==0&&otherMix==0?1:neuralGain[k];re[k]*=ng;im[k]*=ng;
     if(k>0&&k<SIZE/2){re[SIZE-k]*=ng;im[SIZE-k]*=ng;}
    }
    maskReady=true;

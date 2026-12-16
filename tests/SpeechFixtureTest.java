@@ -24,6 +24,18 @@ public final class SpeechFixtureTest{
   double inputProjection=dx*dx/rr;
   double inSnr=10*Math.log10(inputProjection/Math.max(1,xx-inputProjection)),outSnr=10*Math.log10(projected/Math.max(1,residual));
   if(corr<.80||outSnr<4.61)throw new AssertionError("TTS regression against v3.2 (4.61 dB): "+corr+" "+outSnr);
+  double otherDot=0,otherNoiseDot=0,noisePower=0,inputNoiseDot=0;double[] otherOut=new double[result.length];
+  try(VoiceProcessor proc=new VoiceProcessor()){
+   for(int k=0;k+512<=mixed.length;k+=512){
+    for(int i=0;i<512;i++)in[i]=(short)mixed[k+i];
+    proc.process(in,out,new float[]{1,1,1,1,1,1},1,0,0,false,false,false,false,true);
+    for(int i=0;i<512;i++)otherOut[k+i]=out[i];
+   }
+  }
+  for(int i=0;i<n-512;i++){double noise=mixed[i]-ref[i];otherDot+=ref[i]*otherOut[i+delay];otherNoiseDot+=noise*otherOut[i+delay];noisePower+=noise*noise;inputNoiseDot+=noise*mixed[i];}
+  double speechGain=Math.abs(otherDot/dx),noiseGain=Math.abs(otherNoiseDot/inputNoiseDot);
+  if(speechGain>.98||noiseGain<.40||noiseGain<=speechGain)throw new AssertionError("Other sound profile: voice "+speechGain+" environmental "+noiseGain);
+  System.out.printf("Other sound fixture: speech amplitude ratio %.3f, environmental amplitude ratio %.3f%n",speechGain,noiseGain);
   System.out.printf("Generated Turkish speech: input SNR %.2f dB, scale-invariant output SNR %.2f dB, correlation %.3f%n",inSnr,outSnr,corr);
  }
 }
