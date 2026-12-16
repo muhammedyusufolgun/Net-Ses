@@ -75,7 +75,7 @@ jobs:
         run: |
           python3 tests/check_privacy.py
           mkdir -p /tmp/netses-test
-          javac -cp "$ANDROID_HOME/platforms/android-35/android.jar" -d /tmp/netses-test app/src/main/java/com/olgun/netses/AudioEngine.java app/src/main/java/com/olgun/netses/SoundProfiles.java app/src/main/java/com/olgun/netses/SpeechCleaner.java tests/DspTest.java tests/SoundProfilesTest.java app/src/main/java/com/olgun/netses/NeuralCleaner.java app/src/main/java/com/olgun/netses/RecordingQueue.java tests/SpeechCleanerTest.java tests/NeuralCleanerTest.java tests/RecordingQueueTest.java app/src/main/java/com/olgun/netses/VoiceProcessor.java app/src/main/java/com/olgun/netses/MonitorBuffer.java tests/VoiceProcessorTest.java app/src/main/java/com/olgun/netses/AdaptiveMask.java app/src/main/java/com/olgun/netses/WavPcm.java tests/AdaptiveMaskTest.java tests/WavPcmTest.java tests/SpeechFixtureTest.java
+          javac -cp "$ANDROID_HOME/platforms/android-35/android.jar" -d /tmp/netses-test app/src/main/java/com/olgun/netses/AudioEngine.java app/src/main/java/com/olgun/netses/SoundProfiles.java app/src/main/java/com/olgun/netses/SpeechCleaner.java tests/DspTest.java tests/SoundProfilesTest.java app/src/main/java/com/olgun/netses/NeuralCleaner.java app/src/main/java/com/olgun/netses/RecordingQueue.java tests/SpeechCleanerTest.java tests/NeuralCleanerTest.java tests/RecordingQueueTest.java app/src/main/java/com/olgun/netses/VoiceProcessor.java app/src/main/java/com/olgun/netses/MonitorBuffer.java tests/VoiceProcessorTest.java app/src/main/java/com/olgun/netses/AdaptiveMask.java app/src/main/java/com/olgun/netses/WavPcm.java tests/AdaptiveMaskTest.java tests/WavPcmTest.java tests/SpeechFixtureTest.java app/src/main/java/com/olgun/netses/EncryptedPcm.java tests/EncryptedPcmTest.java
           java -cp "/tmp/netses-test:$ANDROID_HOME/platforms/android-35/android.jar" com.olgun.netses.DspTest
           java -cp "/tmp/netses-test:$ANDROID_HOME/platforms/android-35/android.jar" com.olgun.netses.SoundProfilesTest
           java -cp "/tmp/netses-test:$ANDROID_HOME/platforms/android-35/android.jar" com.olgun.netses.SpeechCleanerTest
@@ -84,6 +84,7 @@ jobs:
           java -Djava.library.path=/tmp/netses-native -cp "/tmp/netses-test:$ANDROID_HOME/platforms/android-35/android.jar" com.olgun.netses.VoiceProcessorTest
           java -cp /tmp/netses-test com.olgun.netses.AdaptiveMaskTest
           java -cp /tmp/netses-test com.olgun.netses.WavPcmTest
+          java -cp /tmp/netses-test com.olgun.netses.EncryptedPcmTest
           # Generate a new speech sample in CI; no user recording is uploaded.
           if ! command -v espeak-ng >/dev/null || ! command -v ffmpeg >/dev/null; then
             sudo apt-get update -qq
@@ -114,6 +115,8 @@ jobs:
             gradle :app:assembleDebug --stacktrace
             cp app/build/outputs/apk/debug/app-debug.apk Net-Ses.apk
           fi
+      - name: Compile physical-device instrumentation package
+        run: gradle :app:assembleDebugAndroidTest --stacktrace
       - name: Inspect final APK
         run: |
           python3 -c "import zipfile; z=zipfile.ZipFile('Net-Ses.apk'); assert z.testzip() is None; assert all('lib/'+abi+'/'+lib in z.namelist() for abi in ('arm64-v8a','x86_64') for lib in ('libnetsesmp3.so','libnetsesrnnoise.so')); assert 'assets/licenses/RNNoise.txt' in z.namelist()"
@@ -129,3 +132,7 @@ jobs:
 
 
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Net-Ses-Device-Test
+          path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk

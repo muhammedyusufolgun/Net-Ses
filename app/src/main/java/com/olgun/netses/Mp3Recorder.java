@@ -16,9 +16,11 @@ public final class Mp3Recorder {
     private final FileOutputStream out;
     private long handle, lastSync;
     private final boolean wav;
+    private final PrivateRecordings.Recording privateRecording;
     private final byte[] pcmBytes=new byte[1024];
     private boolean closed;
-    String format(){return wav?"WAV":"MP3 HD";}
+    String format(){return privateRecording!=null?"Şifreli WAV":wav?"WAV":"MP3 HD";}
+    boolean isPrivate(){return privateRecording!=null;}
     public final String name;
     public volatile long samples;
     public Uri getUri() { return uri; }
@@ -53,13 +55,15 @@ public final class Mp3Recorder {
             RecordingSession.get().message = "Önceki kayıt kurtarılamadı: "+e.getMessage();
         }
     }
-    public Mp3Recorder(Context c,boolean wav) throws IOException {
+    public Mp3Recorder(Context c,boolean wav,boolean encrypted) throws IOException {
         this.wav=wav;
         context = c.getApplicationContext();
         recover(context);
         if (journal(context).contains("pending")) throw new IOException("Önceki kayıt henüz kurtarılamadı");
+        name="Net-Ses-Kayıt-"+new java.text.SimpleDateFormat("dd.MM.yyyy-HH.mm.ss-SSS",java.util.Locale.ROOT).format(new java.util.Date())+(encrypted?".nse":wav?".wav":".mp3");
+        if(encrypted){privateRecording=new PrivateRecordings.Recording(context,name);uri=null;out=null;return;}
+        privateRecording=null;
         if(!wav){NativeLibrary.ensureLoaded();handle=open();if(handle==0)throw new IOException("MP3 kodlayıcı açılamadı");}
-        name="Net-Ses-Kayıt-"+new java.text.SimpleDateFormat("dd.MM.yyyy-HH.mm.ss-SSS",java.util.Locale.ROOT).format(new java.util.Date())+(wav?".wav":".mp3");
         ContentValues v=new ContentValues();
         v.put(MediaStore.Downloads.DISPLAY_NAME,name);
         v.put(MediaStore.Downloads.MIME_TYPE,wav?"audio/wav":"audio/mpeg");
@@ -86,6 +90,7 @@ public final class Mp3Recorder {
     }
     public synchronized void write(short[] a)throws IOException {
         if(closed)return;
+        if(privateRecording!=null){WavPcm.encode(a,pcmBytes);privateRecording.append(pcmBytes,a.length*2);samples+=a.length;long now=android.os.SystemClock.elapsedRealtime();if(now-lastSync>=2000){privateRecording.sync();lastSync=now;}return;}
         if(wav){
             if((samples+a.length)*2>WavPcm.MAX_BYTES)throw new IOException("WAV 4 GB sınırı; mevcut kayıt korunuyor");
             WavPcm.encode(a,pcmBytes);out.write(pcmBytes,0,a.length*2);
@@ -99,6 +104,7 @@ public final class Mp3Recorder {
     public synchronized void close()throws IOException {
         if(closed)return;
         closed=true;
+        if(privateRecording!=null){privateRecording.close();return;}
         try {
             if(wav)WavPcm.patch(out.getChannel(),samples*2);
             else {long h=handle;handle=0;byte[] b=finish(h);if(b==null)throw new IOException("MP3 sonlandırma hatası");out.write(b);}

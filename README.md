@@ -1,4 +1,4 @@
-# Net Ses 3.0 Professional HD
+# Net Ses 3.1 Professional HD
 Çevrimdışı MP3 kaydı ve canlı ses filtreleme. Android 10+; ARM64 ve x86_64.
 Kayıtlar önceki sürümle aynı konumda, Download/Net Ses Kayıt klasöründedir.
 Mikrofon izni gerekir; arka plan kaydı için görünür sistem bildirimi ve mikrofon ön plan servisi kullanılır. Uygulama açılmadan mikrofon otomatik başlatılmaz.
@@ -28,3 +28,8 @@ Adaptive six-band residual mask with soft voice confidence, stationary-noise tra
 Owner release signing is optional using GitHub Actions repository secrets NETSES_KEYSTORE_B64, NETSES_KEYSTORE_PASSWORD, NETSES_KEY_ALIAS and NETSES_KEY_PASSWORD, set by the repository owner. Never commit a keystore or password. Without all four secrets, CI produces a debug APK.
 
 3.0 phase-preserving revision: neural estimate controls a smoothed magnitude mask on time-aligned direct PCM rather than mixing two waveforms, retaining original phase and reducing comb-filter risk. CI uses scale-invariant SNR for both sides of generated speech comparison.
+
+## 3.1 private recording
+Select Şifreli WAV in the format button. AES-256-GCM encrypted 32 KiB PCM blocks are written directly to the app no-backup directory; per-block random IV, file identity, index and length authenticated, authenticated terminal record. Interrupted partial records are recovered only after authentication. Plain WAV header is synthesized at playback; MediaDataSource decrypts on demand in memory. No plaintext temporary audio file. Normal MP3/WAV recordings remain in Downloads and are not encrypted. Android Keystore key is local to this install; clearing app data/uninstalling may irreversibly lose private recordings. The key is not credential/biometric gated and this does not protect an unlocked compromised device. Host tests cover roundtrip, seek, wrong key, tamper and interrupted record recovery; Android hardware Keystore and playback must be tested on device.
+
+Device verification: CI compiles an instrumentation APK (Net-Ses-Device-Test), not executed in CI. On a connected Android device with the matching debug APK installed: install the test APK using adb and run adb shell am instrument -w com.olgun.netses.test/androidx.test.runner.AndroidJUnitRunner. It exercises the actual Android Keystore and MediaPlayer with a generated tone. Real microphone, Bluetooth routing, battery and screen-lock recording still require hands-on test.

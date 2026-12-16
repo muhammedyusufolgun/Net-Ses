@@ -13,7 +13,7 @@ final class RecordingSession {
     private String captureError;
     volatile String message = "Dinleme kapalı";
     volatile String lastRecording = "Kayıt yok";
-    volatile boolean listening, starting, stopping, wav;
+    volatile boolean listening, starting, stopping, wav, encrypted, recovering;
     final boolean[] profiles = new boolean[8];
     private final Handler main = new Handler(Looper.getMainLooper());
     final AudioEngine engine = new AudioEngine(new AudioEngine.Listener() {
@@ -34,7 +34,7 @@ final class RecordingSession {
     void begin(Context context) throws java.io.IOException {
         if (recorder != null) return;
         engine.attach(context);
-        Mp3Recorder r=new Mp3Recorder(context.getApplicationContext(),wav);
+        Mp3Recorder r=new Mp3Recorder(context.getApplicationContext(),wav,encrypted);
         recorder=r;captureError=null;
         RecordingQueue q=new RecordingQueue(512,512,new RecordingQueue.Sink(){
             public void write(short[] pcm)throws Exception{r.write(pcm);}
@@ -49,7 +49,7 @@ final class RecordingSession {
         if(recorder!=r)return;
         queue=null;recorder=null;stopping=false;
         if(error==null){
-            message=captureError==null?r.format()+" kaydedildi: Download/Net Ses Kayıt":"Kısmi kayıt saklandı: "+captureError;
+            message=captureError==null?r.format()+" kaydedildi: "+(r.isPrivate()?"Uygulama içi özel kayıtlar":"Download/Net Ses Kayıt"):"Kısmi kayıt saklandı: "+captureError;
             lastRecording=r.name;
         }else message="Kayıt kesildi: "+error.getMessage();
         if(!listening)engine.stop();
@@ -66,12 +66,18 @@ final class RecordingSession {
         if (enabled) engine.start();
         else if (recorder == null && !starting) engine.stop();
     }
-    private boolean settingsLoaded;
+    private boolean settingsLoaded, recoveryChecked;
+    void recoverPrivate(Context context){
+        if(recoveryChecked||recorder!=null||starting)return;
+        recoveryChecked=true;recovering=true;
+        Context app=context.getApplicationContext();
+        new Thread(()->{String result=PrivateRecordings.recover(app);main.post(()->{recovering=false;if(!result.isEmpty())message=result;});},"NetSesRecovery").start();
+    }
     void loadSettings(Context context){
         if(settingsLoaded)return;
         settingsLoaded=true;
         android.content.SharedPreferences p=context.getSharedPreferences("sound_settings_v2",Context.MODE_PRIVATE);
-        wav=p.getBoolean("wav",false);
+        wav=p.getBoolean("wav",false);encrypted=p.getBoolean("encrypted",false);
         int bits=p.getInt("profiles",0);
         for(int i=0;i<profiles.length;i++)profiles[i]=(bits&(1<<i))!=0;
         engine.sensitivity=read(p,"mic",100,300)/100f;
@@ -91,7 +97,7 @@ final class RecordingSession {
     void saveSettings(Context context){
         int bits=0;for(int i=0;i<profiles.length;i++)if(profiles[i])bits|=1<<i;
         android.content.SharedPreferences.Editor e=context.getSharedPreferences("sound_settings_v2",Context.MODE_PRIVATE).edit()
-          .putBoolean("wav",wav).putInt("profiles",bits).putInt("mic",Math.round(engine.sensitivity*100))
+          .putBoolean("wav",wav).putBoolean("encrypted",encrypted).putInt("profiles",bits).putInt("mic",Math.round(engine.sensitivity*100))
           .putInt("output",Math.round(engine.outputGain*100))
           .putInt("noise",engine.noiseReduction?Math.round(engine.noiseAmount*100):0)
           .putInt("speech",engine.clarity?Math.round(engine.speechAmount*100):0);
