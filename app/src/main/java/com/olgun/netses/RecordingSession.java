@@ -9,14 +9,13 @@ final class RecordingSession {
     private static final RecordingSession INSTANCE = new RecordingSession();
     static RecordingSession get() { return INSTANCE; }
     volatile Mp3Recorder recorder;
-    volatile float[][] waveform;
     volatile String message = "Dinleme kapalı";
     volatile String lastRecording = "Kayıt yok";
     volatile boolean listening, starting;
+    final boolean[] profiles = new boolean[5];
     private final Handler main = new Handler(Looper.getMainLooper());
     AudioEngine engine = new AudioEngine(new AudioEngine.Listener() {
-        public void onAudio(short[] a, float[][] bands) {
-            if (bands != null) waveform = bands;
+        public void onAudio(short[] a) {
             synchronized (RecordingSession.this) {
                 if (recorder != null) {
                     try { recorder.write(a); }
