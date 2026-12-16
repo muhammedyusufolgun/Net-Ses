@@ -68,7 +68,7 @@ public class MainActivity extends Activity {
  @Override public void onCreate(Bundle b){
   super.onCreate(b);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
   getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-  engine=session.engine;setVolumeControlStream(AudioManager.STREAM_MUSIC);
+  engine=session.engine;engine.attach(this);setVolumeControlStream(AudioManager.STREAM_MUSIC);
   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);root=column();root.setBackgroundColor(BG);scroll.addView(root);setContentView(scroll);
   root.setPadding(dp(12),dp(24),dp(12),dp(12));
   root.setOnApplyWindowInsetsListener((v,i)->{
@@ -89,11 +89,11 @@ public class MainActivity extends Activity {
   recordInfo=label("Kayıt yok",12,MUTED);recordInfo.setPadding(dp(3),dp(6),dp(3),dp(2));main.addView(recordInfo);
   LinearLayout presetCard=card();presetCard.addView(heading("Ses profilleri"));space(presetCard,4);
   LinearLayout r1=row(),r2=row(),r3=row(),r4=row();presetCard.addView(r1);presetCard.addView(r2);presetCard.addView(r3);presetCard.addView(r4);
-  toggle(r1,"Studio HD",engine.studio,()->{engine.studio=true;int[] v={20,85,110,120,100,70};for(int j=0;j<6;j++)controls[j].setProgress(v[j]);if(permission())startListening();},()->{engine.studio=false;session.monitor(false);session.message="Dinleme kapalı";});
+  toggle(r1,"Studio HD",profiles[5],()->profile(5,true),()->profile(5,false));
   toggle(r1,"İnsan Sesi",profiles[0],()->profile(0,true),()->profile(0,false));
   toggle(r2,"Uzak Ses",profiles[1],()->profile(1,true),()->profile(1,false));toggle(r2,"Toplantı",profiles[2],()->profile(2,true),()->profile(2,false));
   toggle(r3,"Gürültülü Ortam",profiles[3],()->profile(3,true),()->profile(3,false));toggle(r3,"Doğal Ses",profiles[4],()->profile(4,true),()->profile(4,false));
-  toggle(r4,"Uğultu Sil",engine.hum,()->engine.hum=true,()->engine.hum=false);toggle(r4,"Hışırtı Sil",engine.deesser,()->engine.deesser=true,()->engine.deesser=false);
+  toggle(r4,"Uğultu Sil",profiles[6],()->profile(6,true),()->profile(6,false));toggle(r4,"Hışırtı Sil",profiles[7],()->profile(7,true),()->profile(7,false));
   LinearLayout settings=card();settings.addView(heading("Ses ayarları"));space(settings,6);
   filters.add(slider(settings,"Mikrofon hassasiyeti",Math.round(engine.sensitivity*100),300,v->engine.sensitivity=v/100f));
   filters.add(slider(settings,"Kulaklık ses gücü",Math.round(engine.outputGain*100),500,v->engine.outputGain=v/100f));
@@ -126,7 +126,9 @@ public class MainActivity extends Activity {
   if(!record.contentEquals(recordButton.getText())){recordButton.setText(record);recordButton.setBackground(bg(rec!=null?0xff991b1b:RED,0,9));}
   String listen=session.listening?"Dinlemeyi kapat":"Ses Dinle";
   if(!listen.contentEquals(listenButton.getText())){listenButton.setText(listen);listenButton.setBackground(bg(session.listening?0xff0f766e:BLUE,0,9));}
-  status.setText(session.recorder!=null&&session.listening?"MP3 kayıt açık • Dinleme açık":session.message);
+  String current=session.recorder!=null&&session.listening?"MP3 kayıt açık • Dinleme açık":session.message;
+  if((session.listening||rec!=null)&&!engine.routingStatus.isEmpty())current+="\n"+engine.routingStatus;
+  status.setText(current);
   recordInfo.setText(rec!=null?"Kayıt süresi: "+fmt((int)Math.min(Integer.MAX_VALUE,rec.samples*1000/48000))+"  •  MP3":session.lastRecording);
   boolean ready=player!=null;boolean canDelete=selectedUri!=null&&session.recorder==null&&!session.starting;deleteButton.setEnabled(canDelete);deleteButton.setAlpha(canDelete?1f:.5f);progress.setEnabled(ready);playButton.setEnabled(ready);stopButton.setEnabled(ready);playButton.setAlpha(ready?1f:.5f);stopButton.setAlpha(ready?1f:.5f);
   if(!ready){progress.setProgress(0);time.setText("00:00 / 00:00");playButton.setText("Oynat");}else try{if(!seeking)progress.setProgress(player.getCurrentPosition());time.setText(fmt(player.getCurrentPosition())+" / "+fmt(player.getDuration()));playButton.setText(player.isPlaying()?"Duraklat":"Oynat");}catch(Exception ignored){}
@@ -151,7 +153,19 @@ public class MainActivity extends Activity {
      refreshUi();
    }).show();
  }
- void showRecordings(){if(session.recorder!=null||session.starting){session.message="Kayıtları açmak için önce kaydı durdurun";return;}java.util.ArrayList<String> names=new java.util.ArrayList<>();java.util.ArrayList<android.net.Uri> uris=new java.util.ArrayList<>();android.net.Uri base=android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI;try(android.database.Cursor c=getContentResolver().query(base,new String[]{"_id","_display_name"},"relative_path LIKE ? AND is_pending=0",new String[]{"%Net Ses Kayıt%"},"date_added DESC")){if(c!=null)while(c.moveToNext()){names.add(c.getString(1));uris.add(ContentUris.withAppendedId(base,c.getLong(0)));}}catch(Exception e){session.message=e.toString();}if(names.isEmpty()){new AlertDialog.Builder(this).setMessage("Görünür MP3 kaydı bulunamadı").setPositiveButton("Tamam",null).show();return;}new AlertDialog.Builder(this).setTitle("MP3 Kayıtları").setItems(names.toArray(new String[0]),(d,i)->{try{if(session.recorder!=null||session.starting)return;if(player!=null)player.release();player=null;selectedUri=null;selectedName=null;selectedFile.setText("Kayıt seçilmedi");player=MediaPlayer.create(this,uris.get(i));if(player==null)throw new Exception("Dosya açılamadı");selectedUri=uris.get(i);selectedName=names.get(i);selectedFile.setText(selectedName);progress.setMax(player.getDuration());session.message="Kayıt seçildi";refreshUi();}catch(Exception e){session.message=e.toString();}}).show();} final boolean[] profiles=session.profiles; void profile(int i,boolean enabled){profiles[i]=enabled;int[][] a={{100,150,70,100},{200,180,45,120},{130,150,55,80},{100,130,90,100},{100,100,0,0}};int[] v={100,100,0,0};boolean active=false;for(int k=0;k<5;k++)if(profiles[k]){active=true;for(int j=0;j<4;j++)v[j]=Math.max(v[j],a[k][j]);}for(int j=0;j<4;j++)filters.get(j).setProgress(v[j]);if(active&&permission())startListening();else if(!active&&!engine.studio){session.monitor(false);session.message="Dinleme kapalı";}} void preset(int i){int[][] a={{100,150,70,100},{200,180,45,120},{130,150,55,80},{100,130,90,100},{100,100,0,0}};for(int j=0;j<4;j++)filters.get(j).setProgress(a[i][j]);engine.studio=i!=4;for(int j=0;j<6;j++)controls[j].setProgress(i==4?100:new int[]{20,85,110,120,100,70}[j]);if(permission())startListening();} void beginRecording(){
+ void showRecordings(){if(session.recorder!=null||session.starting){session.message="Kayıtları açmak için önce kaydı durdurun";return;}java.util.ArrayList<String> names=new java.util.ArrayList<>();java.util.ArrayList<android.net.Uri> uris=new java.util.ArrayList<>();android.net.Uri base=android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI;try(android.database.Cursor c=getContentResolver().query(base,new String[]{"_id","_display_name"},"relative_path LIKE ? AND is_pending=0",new String[]{"%Net Ses Kayıt%"},"date_added DESC")){if(c!=null)while(c.moveToNext()){names.add(c.getString(1));uris.add(ContentUris.withAppendedId(base,c.getLong(0)));}}catch(Exception e){session.message=e.toString();}if(names.isEmpty()){new AlertDialog.Builder(this).setMessage("Görünür MP3 kaydı bulunamadı").setPositiveButton("Tamam",null).show();return;}new AlertDialog.Builder(this).setTitle("MP3 Kayıtları").setItems(names.toArray(new String[0]),(d,i)->{try{if(session.recorder!=null||session.starting)return;if(player!=null)player.release();player=null;selectedUri=null;selectedName=null;selectedFile.setText("Kayıt seçilmedi");player=MediaPlayer.create(this,uris.get(i));if(player==null)throw new Exception("Dosya açılamadı");selectedUri=uris.get(i);selectedName=names.get(i);selectedFile.setText(selectedName);progress.setMax(player.getDuration());session.message="Kayıt seçildi";refreshUi();}catch(Exception e){session.message=e.toString();}}).show();} final boolean[] profiles=session.profiles;
+ void profile(int i,boolean enabled){
+  profiles[i]=enabled;
+  int[] v=SoundProfiles.combine(profiles);
+  for(int j=0;j<4;j++)filters.get(j).setProgress(v[j]);
+  for(int j=0;j<6;j++)controls[j].setProgress(v[j+4]);
+  engine.studio=profiles[5];engine.hum=profiles[6];engine.deesser=profiles[7];
+  engine.leveling=profiles[1]||profiles[2]||profiles[5];
+  // Explicit controls keep ongoing monitoring and recording intact when profiles change.
+  if(enabled&&!session.listening&&permission())startListening();
+  refreshUi();
+ }
+ void beginRecording(){
  if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){pendingRecord=true;permission();return;}
  if(session.starting || session.recorder!=null)return;
  try{if(player!=null&&player.isPlaying())player.pause();session.starting=true;session.message="Kayıt hazırlanıyor";startForegroundService(new Intent(this,RecordingService.class));}

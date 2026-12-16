@@ -12,7 +12,7 @@ final class RecordingSession {
     volatile String message = "Dinleme kapalı";
     volatile String lastRecording = "Kayıt yok";
     volatile boolean listening, starting;
-    final boolean[] profiles = new boolean[5];
+    final boolean[] profiles = new boolean[8];
     private final Handler main = new Handler(Looper.getMainLooper());
     AudioEngine engine = new AudioEngine(new AudioEngine.Listener() {
         public void onAudio(short[] a) {
@@ -37,6 +37,7 @@ final class RecordingSession {
     RecordingService service;
     synchronized void begin(Context context) throws java.io.IOException {
         if (recorder != null) return;
+        engine.attach(context);
         recorder = new Mp3Recorder(context.getApplicationContext());
         engine.setMonitor(listening);
         engine.start();
