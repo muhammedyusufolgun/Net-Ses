@@ -35,11 +35,13 @@ final class NeuralCleaner implements AutoCloseable {
         if(LOADED)handle=create();
     }
     void filter(short[] pcm){filter(pcm,1);}
-    void filter(short[] pcm,double wet){
+    void filter(short[] pcm,double wet){filter(pcm,wet,null);}
+    void filter(short[] pcm,double wet,short[] direct){
         wet=Math.max(0,Math.min(1,wet));
         for(int i=0;i<pcm.length;i++){
             short original=pcm[i], delayed=dry[dryPos];
             dry[dryPos]=original;if(++dryPos==DELAY)dryPos=0;
+            if(direct!=null)direct[i]=delayed;
             mix+=((available()?wet:0)-mix)*.0008;
             input[pos]=original;
             double v=delayed+(output[pos]-delayed)*mix;
