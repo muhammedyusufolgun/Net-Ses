@@ -53,7 +53,7 @@ public final class AudioEngine {
  public synchronized void start(){running=true;if(worker!=null)return;worker=new Thread(this::loop,"NetSesDSP");worker.start();}
  public void stop(){monitor=false;running=false;}
  private void loop(){
- AudioRecord input=null; AudioTrack output=null; NeuralCleaner neural=null;
+ AudioRecord input=null; AudioTrack output=null; VoiceProcessor processor=null;
  try{
  Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
  int inSize=AudioRecord.getMinBufferSize(RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
@@ -61,7 +61,8 @@ public final class AudioEngine {
  if(inSize<=0||outSize<=0)throw new IllegalStateException("Audio format unavailable");
  AudioManager manager=audioManager;if(manager==null)throw new IllegalStateException("Ses yöneticisi hazır değil");
  AudioDeviceInfo mic=phoneMic(manager);if(mic==null)throw new IllegalStateException("Telefon mikrofonu bulunamadı");
- input=new AudioRecord(MediaRecorder.AudioSource.MIC,RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(inSize,2048));
+ int source="true".equalsIgnoreCase(manager.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED))?MediaRecorder.AudioSource.UNPROCESSED:MediaRecorder.AudioSource.VOICE_RECOGNITION;
+ input=new AudioRecord(source,RATE,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(inSize,8192));
  try{output=createOutput(outSize,true);if(output.getState()!=AudioTrack.STATE_INITIALIZED){output.release();output=null;}}
  catch(IllegalArgumentException|UnsupportedOperationException ignored){}
  if(output==null)output=createOutput(outSize,false);
@@ -73,12 +74,10 @@ public final class AudioEngine {
  routingStatus="Telefon mikrofonu doğrulanıyor";
  if(input.getState()!=AudioRecord.STATE_INITIALIZED||output.getState()!=AudioTrack.STATE_INITIALIZED)throw new IllegalStateException("Audio initialization failed");
  short[] raw=new short[512],filtered=new short[512],monitored=new short[512];
- double[] history=new double[512],overlap=new double[512],re=new double[1024],im=new double[1024],mixR=new double[1024],mixI=new double[1024];
- double hp=0,prev=0,limiter=1;double[] notchX=new double[8],notchY=new double[8];
- double[] notchCos={Math.cos(2*Math.PI*50/RATE),Math.cos(2*Math.PI*60/RATE),Math.cos(2*Math.PI*100/RATE),Math.cos(2*Math.PI*120/RATE)};
- neural=new NeuralCleaner();
- SpeechCleaner cleaner=new SpeechCleaner();SpeechCleaner.MonitorLimiter monitorLimiter=new SpeechCleaner.MonitorLimiter();
- double envelope=.02;boolean playing=false;
+ processor=new VoiceProcessor();
+ SpeechCleaner.MonitorLimiter monitorLimiter=new SpeechCleaner.MonitorLimiter();
+ MonitorBuffer monitorBuffer=new MonitorBuffer(4096);
+ boolean playing=false;
  input.startRecording();if(input.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IllegalStateException("Mikrofon başlatılamadı");
  while(running){
  long now=SystemClock.elapsedRealtime();
@@ -89,7 +88,7 @@ public final class AudioEngine {
   AudioDeviceInfo nextOutput=headphoneOutput(manager);
   if(!sameDevice(preferredOutput,nextOutput)){
    preferredOutput=nextOutput;
-   if(playing){output.pause();output.flush();playing=false;}
+   if(playing){output.pause();output.flush();playing=false;monitorBuffer.clear();}
    output.setPreferredDevice(preferredOutput);
   }
   if(hasHeadset(manager))hadHeadphones=true;
@@ -100,69 +99,44 @@ public final class AudioEngine {
  AudioDeviceInfo after=input.getRoutedDevice();
  if(!isPhoneMic(before)||!isPhoneMic(after)){
   routingStatus="Telefon mikrofonu bekleniyor";
-  if(playing){output.pause();output.flush();playing=false;}
+  if(playing){output.pause();output.flush();playing=false;monitorBuffer.clear();}
   if(invalidMicSince==0)invalidMicSince=now;
   if(now-invalidMicSince>1800)throw new IllegalStateException("Telefon mikrofonu doğrulanamadı; kulaklık mikrofonu kullanılmadı");
   continue;
  }
- if(invalidMicSince!=0){Arrays.fill(history,0);Arrays.fill(overlap,0);Arrays.fill(notchX,0);Arrays.fill(notchY,0);hp=prev=0;cleaner.reset();neural.reset();monitorLimiter.reset();invalidMicSince=0;}
- routingStatus="Giriş: Telefon mikrofonu" + (neural.available()?" • Yerel AI":" • DSP yedek modu");
- float[] g=gains;int size=1024;if(n!=512)continue;
- neural.filter(raw);
- Arrays.fill(im,0);
- for(int i=0;i<512;i++){
-  re[i]=history[i];double x=raw[i]/32768.0;hp=.989*(hp+x-prev);prev=x;x=hp;
-  for(int j=0;j<(hum?4:2);j++){
-   double co=notchCos[j],radius=.9975;
-   double y=x-2*co*notchX[j*2]+notchX[j*2+1]+2*radius*co*notchY[j*2]-radius*radius*notchY[j*2+1];
-   notchX[j*2+1]=notchX[j*2];notchX[j*2]=x;notchY[j*2+1]=notchY[j*2];notchY[j*2]=y;x=y;
-  }
-  history[i]=x;re[i+512]=x;
- }
- for(int i=0;i<size;i++)re[i]*=WINDOW[i];
- fft(re,im,false);
- double suppression=noiseReduction?Math.max(.60,noiseAmount):.60;
- if(studio)suppression=Math.max(.85,suppression);
- double gate=cleaner.filter(re,im,suppression,hum,deesser,neural.available()?neural.speechProbability():-1);
- for(int k=0;k<size;k++){
-  int band=BAND[k];double hz=Math.min(k,size-k)*RATE/(double)size;
-  double detail=(clarity||studio)&&hz>=1200&&hz<=4200?1+Math.min(.70,speechAmount)*gate:1;
-  mixR[k]=re[k]*g[band]*detail;mixI[k]=im[k]*g[band]*detail;
- }
- fft(mixR,mixI,true); for(int i=0;i<512;i++){double v=mixR[i]*WINDOW[i]+overlap[i];overlap[i]=mixR[i+512]*WINDOW[i+512];mixR[i]=v;}
- double power=0;for(int i=0;i<n;i++)power+=mixR[i]*mixR[i];double rms=Math.sqrt(power/n);envelope=.85*envelope+.15*rms;
- double boost=(leveling||studio)&&gate>.6?Math.min(1.7,Math.max(.6,.10/Math.max(.045,envelope))):1.0;
- double gain=Math.min(4,sensitivity*boost)*gate;
- double peak=0;for(int i=0;i<n;i++)peak=Math.max(peak,Math.abs(mixR[i]*gain));
- double target=Math.min(1,.72/Math.max(.00001,peak));limiter=target<limiter?target:Math.min(target,limiter+.018);
- for(int i=0;i<n;i++)filtered[i]=(short)Math.round(Math.max(-.75,Math.min(.75,mixR[i]*gain*limiter))*32767);
+ if(invalidMicSince!=0){processor.reset();monitorLimiter.reset();monitorBuffer.clear();invalidMicSince=0;}
+ routingStatus="Giriş: Telefon mikrofonu" + (processor.neuralAvailable()?" • Yerel AI":" • DSP yedek modu");
+ if(n!=512)continue;
+ processor.process(raw,filtered,gains,sensitivity,noiseReduction?noiseAmount:0,clarity?speechAmount:0,leveling,hum,deesser,studio);
  if(listener!=null)listener.onAudio(filtered);
  if(monitor){
   // Never select a Bluetooth call (SCO) microphone. Media playback handles A2DP/LE/wired.
   if(preferredOutput==null&&hadHeadphones){
-   if(playing){output.pause();output.flush();playing=false;}
+   if(playing){output.pause();output.flush();playing=false;monitorBuffer.clear();}
    routingStatus+=" • Kulaklık medya çıkışı bekleniyor";
   }else{
-   if(!playing){monitorLimiter.reset();output.play();playing=true;}
+   if(!playing){monitorLimiter.reset();monitorBuffer.clear();output.play();playing=true;}
    AudioDeviceInfo actualOutput=output.getRoutedDevice();
    boolean allowed=preferredOutput==null||headphones(actualOutput);
    if(allowed)routingStatus+=headphones(actualOutput)?" • Çıkış: Kulaklık":actualOutput==null?" • Çıkış doğrulanıyor":" • Çıkış: Telefon";
    else routingStatus+=" • Kulaklık çıkışı bekleniyor";
-   if(allowed)monitorLimiter.apply(filtered,monitored,n,outputGain);else{Arrays.fill(monitored,(short)0);monitorLimiter.reset();}
+   if(allowed)monitorLimiter.apply(filtered,monitored,n,outputGain);else{Arrays.fill(monitored,(short)0);monitorLimiter.reset();monitorBuffer.clear();}
    // Monitoring must never delay capture or MP3. If the sink stalls, skip only monitor PCM.
-   int written=output.write(monitored,0,n,AudioTrack.WRITE_NON_BLOCKING);
-   if(written<0){output.pause();output.flush();playing=false;routingStatus+=" • Çıkış yeniden deneniyor";}
+   monitorBuffer.offer(monitored,n);
+   final AudioTrack track=output;
+   int written=monitorBuffer.drain((pcm,offset,length)->track.write(pcm,offset,length,AudioTrack.WRITE_NON_BLOCKING));
+   if(written<0){output.pause();output.flush();playing=false;monitorBuffer.clear();routingStatus+=" • Çıkış yeniden deneniyor";}
   }
- }else if(playing){output.pause();output.flush();playing=false;}
+ }else if(playing){output.pause();output.flush();playing=false;monitorBuffer.clear();}
  }
  }catch(Exception e){running=false;if(listener!=null)listener.onError(e);}
- finally{if(neural!=null)neural.close();routingStatus="";if(input!=null){try{input.stop();}catch(Exception ignored){}input.release();}if(output!=null){try{output.stop();}catch(Exception ignored){}output.release();}synchronized(this){worker=null;if(running)start();}}
+ finally{if(processor!=null)processor.close();routingStatus="";if(input!=null){try{input.stop();}catch(Exception ignored){}input.release();}if(output!=null){try{output.stop();}catch(Exception ignored){}output.release();}synchronized(this){worker=null;if(running)start();}}
  }
  private static AudioTrack createOutput(int minimum,boolean lowLatency){
   return new AudioTrack.Builder()
    .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
    .setAudioFormat(new AudioFormat.Builder().setSampleRate(RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-   .setBufferSizeInBytes(Math.max(minimum,2048)).setTransferMode(AudioTrack.MODE_STREAM)
+   .setBufferSizeInBytes(Math.max(minimum,8192)).setTransferMode(AudioTrack.MODE_STREAM)
    .setPerformanceMode(lowLatency?AudioTrack.PERFORMANCE_MODE_LOW_LATENCY:AudioTrack.PERFORMANCE_MODE_NONE).build();
  }
  private static final int[] BAND=new int[1024];
@@ -174,5 +148,6 @@ public final class AudioEngine {
  if(inverse)for(int i=0;i<n;i++){r[i]/=n;im[i]/=n;}
  }
 }
+
 
 

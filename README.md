@@ -1,4 +1,4 @@
-# Net Ses 2.0 Professional
+# Net Ses 2.1 Professional
 Çevrimdışı MP3 kaydı ve canlı ses filtreleme. Android 10+; ARM64 ve x86_64.
 Kayıtlar önceki sürümle aynı konumda, Download/Net Ses Kayıt klasöründedir.
 Mikrofon izni gerekir; arka plan kaydı için görünür sistem bildirimi ve mikrofon ön plan servisi kullanılır. Uygulama açılmadan mikrofon otomatik başlatılmaz.
@@ -14,3 +14,10 @@ Fiziksel Android 17 cihazında kayıt, kilit ekranı, filtre, oynatma ve kesinti
 - Dedicated bounded MP3 writer (256 × 512 PCM samples, about 2.73 s): writes and syncs away from capture, drains on stop, reports overflow instead of silently dropping recording frames. Monitor frames can be skipped if playback back-pressures. Existing pending-file recovery remains.
 - Sound profiles and all ten sliders stored locally in private preferences, without automatic microphone activation at launch.
 - CI additionally runs actual RNNoise native inference on synthetic noise, verifies PCM queue ordering/drain/overflow, builds native Android targets and checks their APK presence. Real speech quality, routing, latency, screen-lock recovery and Android 17 behavior still require hardware testing.
+
+
+## 2.1 clarity and continuity correction
+- Removed aggressive post-neural spectral gating. RNNoise mixes smoothly with a time-aligned direct signal (maximum 82% neural); zero denoising is a delayed direct signal. Soft adaptive spectral filtering is only a fallback.
+- No hard voice gate, slowly varying level compensation, narrow hum filters, smoother EQ transitions and preserved speech presence frequencies. Prefer unprocessed phone mic capture with voice-recognition fallback.
+- MP3 192 kbps mono at 48 kHz; monitor FIFO retains partial writes and has a bounded size. Capture and MP3 queue remain independent of monitor backpressure.
+- Regression tests cover quiet voiced synthetic harmonics, zero-denoise alignment, fallback and partial monitor writes. The user's private sample is not included in source or CI. Actual voice recordings, headphone routing and Android 17 must still be checked on physical hardware.

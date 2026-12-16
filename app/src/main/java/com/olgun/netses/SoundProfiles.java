@@ -6,7 +6,7 @@ final class SoundProfiles {
  static final int[] NEUTRAL={100,100,0,0,100,100,100,100,100,100};
  static final int[] DEFAULT={100,150,65,50,100,100,100,100,100,100};
  private static final int[] MAX={300,500,100,200,200,200,200,200,200,200};
- private static final int[] MIN={0,0,0,0,10,10,10,10,10,10};
+ private static final int[] MIN={0,0,0,0,20,45,70,70,55,30};
  private static final int[][] DELTAS={
   {15,20,45,55,-30,-10,12,25,15,-10}, // Human
   {65,60,30,45,-15,-5,15,25,15,-5}, // Distant
@@ -27,3 +27,4 @@ final class SoundProfiles {
   return result;
  }
 }
+

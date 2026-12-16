@@ -1,0 +1,87 @@
+package com.olgun.netses;
+
+import java.util.Arrays;
+
+/** Shared recording/monitor DSP. No hard voice gate: soft denoising preserves weak speech. */
+final class VoiceProcessor implements AutoCloseable {
+ static final int HOP=512, SIZE=1024, RATE=48000;
+ private final NeuralCleaner neural=new NeuralCleaner();
+ private final SpeechCleaner cleaner=new SpeechCleaner();
+ private final double[] history=new double[HOP], overlap=new double[HOP], re=new double[SIZE], im=new double[SIZE];
+ private final double[] smoothEq={1,1,1,1,1,1}, notchX=new double[8],notchY=new double[8];
+ private static final double[] WINDOW=new double[SIZE], HZ=new double[SIZE], PRESENCE=new double[SIZE], EQ_FRACTION=new double[SIZE];
+ private static final int[] EQ_INDEX=new int[SIZE];
+ private static final double[] CENTER={60,180,550,1700,5000,11000};
+ private static final double[] NOTCH={Math.cos(2*Math.PI*50/RATE),Math.cos(2*Math.PI*60/RATE),Math.cos(2*Math.PI*100/RATE),Math.cos(2*Math.PI*120/RATE)};
+ static{for(int k=0;k<SIZE;k++){WINDOW[k]=Math.sin(Math.PI*(k+.5)/SIZE);double hz=HZ[k]=Math.min(k,SIZE-k)*(double)RATE/SIZE;
+  PRESENCE[k]=Math.exp(-Math.pow((hz-2700)/2000,2));
+  int b=0;while(b<4&&hz>CENTER[b+1])b++;
+  EQ_INDEX[k]=b;EQ_FRACTION[k]=SpeechCleaner.clamp(Math.log(Math.max(hz,CENTER[0])/CENTER[b])/Math.log(CENTER[b+1]/CENTER[b]),0,1);
+ }}
+ private double hp,prev,humMix,hissMix,clarityMix,manualGain=1, gain=1.5, limiter=1, voicedRms=.035;
+ boolean neuralAvailable(){return neural.available();}
+ void reset(){
+  neural.reset();cleaner.reset();Arrays.fill(history,0);Arrays.fill(overlap,0);Arrays.fill(notchX,0);Arrays.fill(notchY,0);
+  hp=prev=humMix=hissMix=clarityMix=0;manualGain=limiter=1;gain=1.5;voicedRms=.035;Arrays.fill(smoothEq,1);
+ }
+ void process(short[] raw,short[] out,float[] eq,double sensitivity,double noise,double clarity,boolean leveling,boolean hum,boolean hiss,boolean studio){
+  double strength=SpeechCleaner.clamp(noise,0,1);
+  // Studio and selected profiles raise denoising gently; never remove the entire direct signal.
+  if(studio&&strength>0)strength=Math.max(.55,strength);
+  neural.filter(raw,.82*strength);
+  Arrays.fill(im,0);humMix+=( (hum?1:0)-humMix)*.10;hissMix+=((hiss?1:0)-hissMix)*.10;
+  clarityMix+=(SpeechCleaner.clamp(clarity,0,2)-clarityMix)*.10;
+  for(int b=0;b<6;b++)smoothEq[b]+=(eq[b]-smoothEq[b])*.12;
+  for(int i=0;i<HOP;i++){
+   re[i]=history[i];double x=raw[i]/32768.0;
+   // ~60 Hz high-pass, then narrow mains hum rejection. All notch states stay warm.
+   hp=.992*(hp+x-prev);prev=x;x=hp;
+   for(int j=0;j<4;j++){
+    double c=NOTCH[j],r=.9975;
+    double y=x-2*c*notchX[j*2]+notchX[j*2+1]+2*r*c*notchY[j*2]-r*r*notchY[j*2+1];
+    notchX[j*2+1]=notchX[j*2];notchX[j*2]=x;notchY[j*2+1]=notchY[j*2];notchY[j*2]=y;
+    x+=(y-x)*(j<2?1:humMix);
+   }
+   history[i]=x;re[i+HOP]=x;
+  }
+  for(int i=0;i<SIZE;i++)re[i]*=WINDOW[i];
+  AudioEngine.fft(re,im,false);
+  // RNNoise already performs adaptive denoising. Do not re-gate its output.
+  if(!neuralAvailable())cleaner.softFilter(re,im,strength);
+  for(int k=0;k<SIZE;k++){
+   double hz=HZ[k];
+   // Smooth EQ transitions in log frequency, not abrupt band-edge steps.
+   int b=EQ_INDEX[k];double g=smoothEq[b]+EQ_FRACTION[k]*(smoothEq[b+1]-smoothEq[b]);
+   double presence=1+.45*clarityMix*PRESENCE[k];
+   double high=1-.15*SpeechCleaner.clamp((hz-9000)/7000,0,1);
+   double deess=1-hissMix*.55*SpeechCleaner.clamp((hz-4500)/6000,0,1);
+   double bass=1-humMix*.30*SpeechCleaner.clamp((150-hz)/100,0,1);
+   double v=g*presence*high*deess*bass;re[k]*=v;im[k]*=v;
+  }
+  AudioEngine.fft(re,im,true);
+  double power=0,peak=0;
+  for(int i=0;i<HOP;i++){double v=re[i]*WINDOW[i]+overlap[i];overlap[i]=re[i+HOP]*WINDOW[i+HOP];re[i]=v;power+=v*v;peak=Math.max(peak,Math.abs(v));}
+  double rms=Math.sqrt(power/HOP);
+  // Slow, bounded normalization; freeze on very quiet input instead of amplifying silence.
+  boolean speechEvidence=!neuralAvailable()||strength<.15||neural.speechProbability()>.20;
+  if(rms>.0015&&speechEvidence){
+   double a=rms>voicedRms?.025:.004;
+   voicedRms+=a*(rms-voicedRms);
+  }
+  double nextManual=manualGain+.08*(SpeechCleaner.clamp(sensitivity,0,3)-manualGain);
+  double maxBoost=leveling||studio?3.5:2.6;
+  double auto=SpeechCleaner.clamp(.055/Math.max(.006,voicedRms),.65,maxBoost);
+  double nextGain=gain+(speechEvidence?auto-gain:0)*(auto<gain?.025:.008);
+  double limitTarget=Math.min(1,.80/Math.max(1e-9,peak*Math.max(manualGain,nextManual)*Math.max(gain,nextGain)));
+  double nextLimiter=Math.min(limitTarget,limiter+.006);
+  // Interpolate gain per sample; fast peak protection without gain steps at frame boundaries.
+  for(int i=0;i<HOP;i++){
+   double t=(i+1)/(double)HOP;
+   double v=re[i]*(manualGain+(nextManual-manualGain)*t)*(gain+(nextGain-gain)*t);
+   double l=nextLimiter<limiter?nextLimiter:limiter+(nextLimiter-limiter)*t;
+   out[i]=(short)Math.round(32767*SpeechCleaner.clamp(v*l,-.82,.82));
+  }
+  manualGain=nextManual;gain=nextGain;limiter=nextLimiter;
+ }
+ @Override public void close(){neural.close();}
+}

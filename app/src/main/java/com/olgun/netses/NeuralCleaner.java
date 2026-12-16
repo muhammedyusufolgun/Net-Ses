@@ -7,6 +7,8 @@ import java.util.Arrays;
  * plus the model's own lookahead. No allocation or JNI call per individual sample. */
 final class NeuralCleaner implements AutoCloseable {
     static final int FRAME=480;
+    // RNNoise 0.2 delays two frames internally; the Java streaming bridge adds one.
+    static final int DELAY=3*FRAME;
     private static final boolean LOADED;
     static {
         boolean loaded;
@@ -18,6 +20,9 @@ final class NeuralCleaner implements AutoCloseable {
     private static native void destroy(long ptr);
     private static native float process(long ptr,short[] in,short[] out);
     private final short[] input=new short[FRAME], output=new short[FRAME];
+    private final short[] dry=new short[DELAY];
+    private int dryPos;
+    private double mix;
     private long handle;
     private int pos;
     private float probability;
@@ -25,20 +30,29 @@ final class NeuralCleaner implements AutoCloseable {
     boolean available(){return handle!=0;}
     float speechProbability(){return probability;}
     void reset(){
-        close();pos=0;probability=0;
+        close();pos=dryPos=0;probability=0;mix=0;Arrays.fill(dry,(short)0);
         Arrays.fill(input,(short)0);Arrays.fill(output,(short)0);
         if(LOADED)handle=create();
     }
-    void filter(short[] pcm){
-        if(!available())return;
+    void filter(short[] pcm){filter(pcm,1);}
+    void filter(short[] pcm,double wet){
+        wet=Math.max(0,Math.min(1,wet));
         for(int i=0;i<pcm.length;i++){
-            input[pos]=pcm[i];pcm[i]=output[pos];
+            short original=pcm[i], delayed=dry[dryPos];
+            dry[dryPos]=original;if(++dryPos==DELAY)dryPos=0;
+            mix+=((available()?wet:0)-mix)*.0008;
+            input[pos]=original;
+            double v=delayed+(output[pos]-delayed)*mix;
+            pcm[i]=(short)Math.round(Math.max(-32768,Math.min(32767,v)));
             if(++pos==FRAME){
-                probability=process(handle,input,output);
-                if(!Float.isFinite(probability)||probability<0){close();Arrays.fill(output,(short)0);return;}
                 pos=0;
+                if(available()){
+                    probability=process(handle,input,output);
+                    if(!Float.isFinite(probability)||probability<0){close();Arrays.fill(output,(short)0);}
+                }
             }
         }
     }
     @Override public void close(){if(handle!=0){destroy(handle);handle=0;}}
 }
+

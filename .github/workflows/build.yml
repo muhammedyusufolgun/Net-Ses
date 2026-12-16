@@ -75,12 +75,13 @@ jobs:
         run: |
           python3 tests/check_privacy.py
           mkdir -p /tmp/netses-test
-          javac -cp "$ANDROID_HOME/platforms/android-35/android.jar" -d /tmp/netses-test app/src/main/java/com/olgun/netses/AudioEngine.java app/src/main/java/com/olgun/netses/SoundProfiles.java app/src/main/java/com/olgun/netses/SpeechCleaner.java tests/DspTest.java tests/SoundProfilesTest.java app/src/main/java/com/olgun/netses/NeuralCleaner.java app/src/main/java/com/olgun/netses/RecordingQueue.java tests/SpeechCleanerTest.java tests/NeuralCleanerTest.java tests/RecordingQueueTest.java
+          javac -cp "$ANDROID_HOME/platforms/android-35/android.jar" -d /tmp/netses-test app/src/main/java/com/olgun/netses/AudioEngine.java app/src/main/java/com/olgun/netses/SoundProfiles.java app/src/main/java/com/olgun/netses/SpeechCleaner.java tests/DspTest.java tests/SoundProfilesTest.java app/src/main/java/com/olgun/netses/NeuralCleaner.java app/src/main/java/com/olgun/netses/RecordingQueue.java tests/SpeechCleanerTest.java tests/NeuralCleanerTest.java tests/RecordingQueueTest.java app/src/main/java/com/olgun/netses/VoiceProcessor.java app/src/main/java/com/olgun/netses/MonitorBuffer.java tests/VoiceProcessorTest.java
           java -cp "/tmp/netses-test:$ANDROID_HOME/platforms/android-35/android.jar" com.olgun.netses.DspTest
           java -cp "/tmp/netses-test:$ANDROID_HOME/platforms/android-35/android.jar" com.olgun.netses.SoundProfilesTest
           java -cp "/tmp/netses-test:$ANDROID_HOME/platforms/android-35/android.jar" com.olgun.netses.SpeechCleanerTest
           java -Djava.library.path=/tmp/netses-native -cp /tmp/netses-test com.olgun.netses.NeuralCleanerTest
           java -cp /tmp/netses-test com.olgun.netses.RecordingQueueTest
+          java -Djava.library.path=/tmp/netses-native -cp "/tmp/netses-test:$ANDROID_HOME/platforms/android-35/android.jar" com.olgun.netses.VoiceProcessorTest
       - run: gradle :app:assembleDebug --stacktrace
       - run: cp app/build/outputs/apk/debug/app-debug.apk Net-Ses.apk
       - name: Inspect final APK
@@ -95,5 +96,6 @@ jobs:
         with:
           name: Net-Ses
           path: Net-Ses.apk
+
 
 
