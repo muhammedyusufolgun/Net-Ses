@@ -70,8 +70,14 @@ public class MainActivity extends Activity {
   getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
   engine=session.engine;setVolumeControlStream(AudioManager.STREAM_MUSIC);
   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);root=column();root.setBackgroundColor(BG);scroll.addView(root);setContentView(scroll);
-  root.setPadding(dp(12),dp(12),dp(12),dp(12));
-  root.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(dp(12),Math.max(i.getSystemWindowInsetTop(),i.getDisplayCutout()!=null?i.getDisplayCutout().getSafeInsetTop():0)+dp(12),dp(12),i.getSystemWindowInsetBottom()+dp(12));return i;});root.requestApplyInsets();
+  root.setPadding(dp(12),dp(24),dp(12),dp(12));
+  root.setOnApplyWindowInsetsListener((v,i)->{
+   android.view.DisplayCutout cutout=i.getDisplayCutout();
+   int top=Math.max(i.getSystemWindowInsetTop(),cutout!=null?cutout.getSafeInsetTop():0);
+   int left=Math.max(i.getSystemWindowInsetLeft(),cutout!=null?cutout.getSafeInsetLeft():0);
+   int right=Math.max(i.getSystemWindowInsetRight(),cutout!=null?cutout.getSafeInsetRight():0);
+   v.setPadding(left+dp(12),top+dp(24),right+dp(12),i.getSystemWindowInsetBottom()+dp(12));return i;
+  });root.requestApplyInsets();
   if(!session.starting&&session.recorder==null)Mp3Recorder.recover(this);
   TextView title=label("Net Ses",24,WHITE);title.setTypeface(null,Typeface.BOLD);
   title.setGravity(Gravity.CENTER);title.setBackground(bg(0xff000000,0,12));
