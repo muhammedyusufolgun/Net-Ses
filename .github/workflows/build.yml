@@ -46,6 +46,10 @@ jobs:
           curl -fL --retry 3 https://github.com/xiph/rnnoise/releases/download/v0.2/rnnoise-0.2.tar.gz -o /tmp/rnnoise.tar.gz
           echo "90fce4b00b9ff24c08dbfe31b82ffd43bae383d85c5535676d28b0a2b11c0d37  /tmp/rnnoise.tar.gz" | sha256sum -c -
           tar -xzf /tmp/rnnoise.tar.gz -C /tmp
+          # Upstream fix immediately after v0.2: required for the ARM NEON source.
+          curl -fL --retry 3 https://github.com/xiph/rnnoise/commit/372f7b4b76cde4ca1ec4605353dd17898a99de38.patch -o /tmp/rnnoise-build.patch
+          echo "c491dfba7784ba027f7293259652053bb63bc834aae693269e4b5cf1dda54b05  /tmp/rnnoise-build.patch" | sha256sum -c -
+          patch -d /tmp/rnnoise-0.2 -p1 < /tmp/rnnoise-build.patch
           mkdir -p app/src/main/assets/licenses /tmp/rnnoise-host /tmp/netses-native
           cp /tmp/rnnoise-0.2/COPYING app/src/main/assets/licenses/RNNoise.txt
           cd /tmp/rnnoise-host
